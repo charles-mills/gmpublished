@@ -31,6 +31,6 @@ pkgbase = gmpublished-bin
 	options = !strip
 	options = !debug
 	source = gmpublished-0.3.0-x86_64-linux.zip::https://github.com/charles-mills/gmpublished/releases/download/v0.3.0/gmpublished-0.3.0-x86_64-linux.zip
-	sha256sums = b7178234f4dc5436e304f84a77fdf540d64123348f1eaf5f7ec293c7fc4376d4
+	sha256sums = 84918df781bfba8a3142db3b8fba757e9a1b1ee6496840d75870e2f66ed6445e
 
 pkgname = gmpublished-bin
