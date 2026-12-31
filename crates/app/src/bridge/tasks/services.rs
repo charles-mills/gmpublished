@@ -198,10 +198,6 @@ impl BackendServices {
         self.backend.begin_transaction()
     }
 
-    pub(crate) fn cpu_executor(&self) -> &gmpublished_backend::CpuExecutor {
-        self.backend.cpu_executor()
-    }
-
     pub(super) fn execution_resources(&self) -> gmpublished_backend::ExecutionResources {
         self.backend.execution_resources()
     }

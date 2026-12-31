@@ -746,9 +746,6 @@ fn particle_texture_levels(
     texture: &ResolvedTexture,
     max_dimension: u32,
 ) -> Option<Vec<crate::bridge::materials::ResolvedTextureMipRef<'_>>> {
-    if texture.load_outcome().is_unavailable() {
-        return None;
-    }
     let levels = texture.mip_chain().collect::<Vec<_>>();
     let first = levels.first()?;
     if first.width == 0
@@ -1043,65 +1040,31 @@ impl shader::Pipeline for ParticlePipeline {
 #[cfg(test)]
 mod texture_tests {
     use super::particle_texture_levels;
-    use crate::bridge::materials::{MaterialResolver, TextureLoadOutcome};
-    use crate::test_support::fixture_vtf_bytes;
+    use crate::bridge::{gma::PreviewArchive, materials::MaterialResolver};
+    use crate::test_support::{GmaFixtureBuilder, fixture_vtf_bytes};
+    use std::sync::Arc;
     use vformats::vtf::VtfFormat;
 
     #[test]
-    fn particle_upload_checks_availability_and_device_extent_before_allocation() {
-        let resolver = MaterialResolver::prop_lighting_fixture(
-            vec![
-                (
+    fn particle_upload_checks_device_extent_before_allocation() {
+        let archive = PreviewArchive::from_gma(
+            GmaFixtureBuilder::new("Particle")
+                .entry(
                     "materials/particle/base.vmt",
                     br#"UnlitGeneric { "$basetexture" "particle/image" }"#.to_vec(),
-                ),
-                (
+                )
+                .entry(
                     "materials/particle/image.vtf",
                     fixture_vtf_bytes(2, 2, VtfFormat::Rgba8888, &[&[64; 4], &[64; 16]]),
-                ),
-            ],
-            Vec::new(),
-        );
-        let accepted = resolver
+                )
+                .build(),
+        )
+        .unwrap();
+        let texture = MaterialResolver::new(Arc::new(archive), None)
             .resolve_primary(&[], "particle/base")
-            .into_material()
             .unwrap()
-            .texture
-            .unwrap();
-        assert_eq!(particle_texture_levels(&accepted, 2).unwrap().len(), 2);
-        assert!(particle_texture_levels(&accepted, 1).is_none());
-        let rejected = resolver
-            .with_encoded_texture_budget(std::sync::Arc::new(
-                crate::bridge::materials::EncodedTextureBudget::new(0),
-            ))
-            .resolve_primary(&[], "particle/base")
-            .into_material()
-            .unwrap()
-            .texture
-            .unwrap();
-        assert_eq!(
-            rejected.load_outcome(),
-            TextureLoadOutcome::SourceBudgetRejected
-        );
-        assert!(particle_texture_levels(&rejected, 32).is_none());
-    }
-
-    #[test]
-    fn particle_upload_accepts_the_native_error_image() {
-        let resolver = MaterialResolver::prop_lighting_fixture(
-            vec![(
-                "materials/particle/error.vmt",
-                br#"UnlitGeneric { "$basetexture" "particle/absent" }"#.to_vec(),
-            )],
-            Vec::new(),
-        );
-        let texture = resolver
-            .resolve_primary(&[], "particle/error")
-            .into_material()
-            .unwrap()
-            .texture
-            .unwrap();
-        assert_eq!(texture.load_outcome(), TextureLoadOutcome::MissingSource);
-        assert_eq!(particle_texture_levels(&texture, 32).unwrap().len(), 1);
+            .texture;
+        assert_eq!(particle_texture_levels(&texture, 2).unwrap().len(), 2);
+        assert!(particle_texture_levels(&texture, 1).is_none());
     }
 }

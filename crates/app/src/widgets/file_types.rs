@@ -85,12 +85,11 @@ fn icon_and_type_key(extension: &str, class: EntryClass) -> (SilkIcon, &'static 
         EntryClass::Previewable(PreviewClass::Image(
             crate::media::file_kind::ImageClass::Encoded,
         )) => return (SilkIcon::Photo, "file-type-image"),
-        EntryClass::Previewable(PreviewClass::Map) => return (SilkIcon::Map, "file-type-map"),
         _ => {}
     }
     match extension {
         "lua" => (SilkIcon::ScriptCode, "file-type-lua"),
-        "map" => (SilkIcon::Map, "file-type-map"),
+        "map" | "bsp" => (SilkIcon::Map, "file-type-map"),
         "nav" => (SilkIcon::Map, "file-type-nav"),
         "ain" => (SilkIcon::Map, "file-type-ain"),
         "fgd" => (SilkIcon::Map, "file-type-fgd"),

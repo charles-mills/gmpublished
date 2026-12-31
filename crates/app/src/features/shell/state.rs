@@ -16,25 +16,17 @@ mapped_enum_with_all! {
         InstalledAddons => "installed-addons",
         Downloader => "downloader",
         SizeAnalyzer => "size-analyzer",
-        Models => "models",
     }
     label_key -> &'static str
 }
 
 impl Route {
-    pub(crate) fn navigation() -> impl Iterator<Item = Self> {
-        Self::ALL
-            .into_iter()
-            .filter(|route| *route != Self::Models || cfg!(feature = "experimental-models"))
-    }
-
     pub(crate) fn icon(self) -> svg::Handle {
         match self {
             Self::MyWorkshop => assets::icons::route_my_workshop(),
             Self::InstalledAddons => assets::icons::route_installed_addons(),
             Self::Downloader => assets::icons::route_downloader(),
             Self::SizeAnalyzer => assets::icons::route_size_analyzer(),
-            Self::Models => assets::icons::route_models(),
         }
     }
 }

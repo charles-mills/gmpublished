@@ -2,9 +2,9 @@ use crate::i18n::Arg;
 use gmpublished_domain::math::Vec3;
 use iced::widget::{
     Space, button, checkbox, column, container, image, pane_grid, progress_bar, row, scrollable,
-    sensor, stack, text, text_input,
+    sensor, stack, text,
 };
-use iced::{Border, Center, Color, ContentFit, Element, Font, Length, Padding, Shadow, border};
+use iced::{Center, Color, ContentFit, Element, Font, Length, Padding, border};
 
 use crate::{
     assets,
@@ -19,12 +19,11 @@ use crate::{
     },
 };
 
-use super::state::MovementMode;
 use super::{Message, State};
 use crate::media::preview_model::{
     CodeLine, InfoReason, PreviewContent, PreviewData, PreviewRequest, RelatedPreviewKind,
 };
-use crate::media::preview_model::{MapPreview, MapStats, ModelPreview, ParticlePreview};
+use crate::media::preview_model::{ModelPreview, ParticlePreview};
 use gmpublished_domain::particles::SupportLevel;
 
 fn count_text(count: impl std::fmt::Display) -> String {
@@ -52,12 +51,6 @@ const CODE_LINE_NUMBER_WIDTH: f32 = 32.0;
 const VIEWER_MIN_WIDTH: f32 = 240.0;
 const INSPECTOR_MIN_WIDTH: f32 = 200.0;
 const INSPECTOR_MAX_WIDTH: f32 = 420.0;
-const MODE_PILL_MARGIN: f32 = 12.0;
-const MODE_PILL_PADDING: f32 = 3.0;
-const MODE_PILL_SLOT_GAP: f32 = 2.0;
-const MODE_PILL_SLOT_WIDTH: f32 = 34.0;
-const MODE_PILL_SLOT_HEIGHT: f32 = 28.0;
-const MODE_PILL_ICON_SIZE: f32 = 18.0;
 
 pub fn pane<'a>(
     state: &'a State,
@@ -198,7 +191,7 @@ fn header<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Message> {
         .into()
 }
 
-pub(super) fn body<'a>(
+fn body<'a>(
     state: &'a State,
     ctx: ViewCtx<'a>,
     show_inspector: bool,
@@ -207,14 +200,10 @@ pub(super) fn body<'a>(
     let tokens = *ctx.tokens;
     let i18n = ctx.i18n;
     if state.loading() {
-        let loading_text = state.loading_stage().map_or_else(
-            || i18n.tr("file-preview-loading"),
-            |stage| i18n.tr(stage.i18n_key()),
-        );
         return container(
             column![
                 spinner(&tokens, SPINNER_SIZE),
-                text(loading_text)
+                text(i18n.tr("file-preview-loading"))
                     .size(tokens.typography.body_sm)
                     .color(Color::from(tokens.colors.text_dim)),
             ]
@@ -253,7 +242,7 @@ pub(super) fn body<'a>(
     )
 }
 
-pub(super) fn preview_content<'a>(
+fn preview_content<'a>(
     state: &'a State,
     data: &'a PreviewData,
     ctx: ViewCtx<'a>,
@@ -275,26 +264,6 @@ pub(super) fn preview_content<'a>(
         PreviewContent::Particle(preview) => {
             particle_preview(state, data, preview, ctx, show_inspector, content_width)
         }
-        PreviewContent::Map {
-            scene,
-            stats,
-            fog,
-            sky_camera,
-            spawn,
-        } => map_preview(
-            state,
-            data,
-            MapPreviewParts {
-                scene,
-                stats: *stats,
-                fog: *fog,
-                sky_camera: *sky_camera,
-                spawn: *spawn,
-            },
-            ctx,
-            show_inspector,
-            content_width,
-        ),
         PreviewContent::Info { reason } => info_preview(data, *reason, ctx),
     }
 }
@@ -572,24 +541,12 @@ fn model_preview<'a>(
             .unwrap_or_default();
         container(
             iced::widget::shader(super::viewer3d::Viewer3d {
-                framing_bounds: state.model_framing_bounds(),
-                studio_bounds: None,
-                animation_pose: state.model_animation_pose(),
-                cpu_executor: ctx.cpu_executor.cloned(),
                 model: std::sync::Arc::clone(model),
-                render_feedback: std::sync::Arc::clone(
-                    state.render_feedback().expect("model render feedback"),
-                ),
                 content_id: data.content_id(),
                 skin_remap,
                 bodygroup_choices: state.bodygroup_choices().to_vec(),
                 phy_debug_visible: state.phy_debug_enabled(),
                 pose: state.orbit_pose(),
-                camera_epoch: state.camera_epoch(),
-                reserved_space: [0.0; 2],
-                studio_grid: false,
-                live_transform: super::viewer3d::identity_matrix(),
-                material_tints: Vec::new(),
             })
             .width(Length::Fill)
             .height(Length::Fill),
@@ -609,8 +566,8 @@ fn model_preview<'a>(
         container(
             scrollable(
                 column![
-                    model_selectors(state, model, ctx, false),
-                    model_inspector_rows(state, data, model, ctx)
+                    model_selectors(state, model, ctx),
+                    model_inspector_rows(data, model, ctx)
                 ]
                 .spacing(tokens.spacing.gap_sm),
             )
@@ -638,50 +595,17 @@ impl std::fmt::Display for IndexedChoice {
     }
 }
 
-pub(super) fn model_selectors<'a>(
+fn model_selectors<'a>(
     state: &'a State,
     model: &'a ModelPreview,
     ctx: ViewCtx<'a>,
-    stacked: bool,
-) -> Element<'a, Message> {
-    let tokens = *ctx.tokens;
-    let mut selectors = column![].spacing(tokens.spacing.gap_xs).width(Length::Fill);
-    if state.phy_debug_control_visible() {
-        selectors = selectors.push(phy_debug_checkbox(state, ctx));
-    }
-    selectors
-        .push(model_selection_controls(state, model, ctx, stacked))
-        .push(model_animation_controls(state, model, ctx, stacked))
-        .into()
-}
-
-pub(super) fn model_selection_controls<'a>(
-    state: &'a State,
-    model: &'a ModelPreview,
-    ctx: ViewCtx<'a>,
-    stacked: bool,
 ) -> Element<'a, Message> {
     let tokens = *ctx.tokens;
     let i18n = ctx.i18n;
     let mut selectors = column![].spacing(tokens.spacing.gap_xs).width(Length::Fill);
-    if model.lod_count() > 1 {
-        let options = indexed_choices(model.lod_count(), |index| {
-            i18n.trn(
-                "file-preview-model-lod-option",
-                &[(
-                    "index",
-                    Arg::Number(count_text(model.root_lod + index).as_str()),
-                )],
-            )
-        });
-        selectors = selectors.push(selector_row_layout(
-            i18n.tr("file-preview-model-lod"),
-            options,
-            Some(state.selected_lod().saturating_sub(model.root_lod)),
-            move |choice| Message::LodSelected(model.root_lod + choice.index),
-            &tokens,
-            stacked,
-        ));
+
+    if state.phy_debug_control_visible() {
+        selectors = selectors.push(phy_debug_checkbox(state, ctx));
     }
 
     if model.skin_tables.len() > 1 {
@@ -692,13 +616,12 @@ pub(super) fn model_selection_controls<'a>(
                 &[("index", Arg::Number(index_text.as_str()))],
             )
         });
-        selectors = selectors.push(selector_row_layout(
+        selectors = selectors.push(selector_row(
             i18n.tr("file-preview-model-skin"),
             options,
             Some(state.selected_skin()),
             |choice| Message::SkinSelected(choice.index),
             &tokens,
-            stacked,
         ));
     }
 
@@ -709,7 +632,7 @@ pub(super) fn model_selection_controls<'a>(
         let group_text = count_text(group);
         let options = indexed_choices(choices, count_text);
         let selected = state.bodygroup_choices().get(group).copied();
-        selectors = selectors.push(selector_row_layout(
+        selectors = selectors.push(selector_row(
             i18n.trn(
                 "file-preview-model-bodygroup",
                 &[("index", Arg::Number(group_text.as_str()))],
@@ -721,140 +644,10 @@ pub(super) fn model_selection_controls<'a>(
                 choice: choice.index,
             },
             &tokens,
-            stacked,
         ));
     }
 
     selectors.into()
-}
-
-pub(super) fn model_animation_controls<'a>(
-    state: &'a State,
-    model: &'a ModelPreview,
-    ctx: ViewCtx<'a>,
-    stacked: bool,
-) -> Element<'a, Message> {
-    let tokens = *ctx.tokens;
-    let Some(animation) = &model.animation else {
-        return Space::new().into();
-    };
-    if model.scene.stats.sequence_count == 0 || model.scene.stats.bone_count == 0 {
-        return Space::new().into();
-    }
-    let animation = match animation {
-        Ok(animation) => animation,
-        Err(reason) => {
-            return text(ctx.i18n.trn(
-                "file-preview-model-animation-unavailable",
-                &[("reason", Arg::Text(reason))],
-            ))
-            .size(tokens.typography.body_sm)
-            .into();
-        }
-    };
-    let mut choices = vec![IndexedChoice {
-        index: 0,
-        label: ctx.i18n.tr("file-preview-model-bind-pose"),
-    }];
-    choices.extend(
-        animation
-            .sequences
-            .iter()
-            .enumerate()
-            .map(|(index, sequence)| IndexedChoice {
-                index: index + 1,
-                label: sequence.name.clone(),
-            }),
-    );
-    let mut controls = column![selector_row_layout(
-        ctx.i18n.tr("file-preview-model-sequence"),
-        choices,
-        Some(state.model_sequence().map_or(0, |index| index + 1)),
-        |choice| Message::ModelSequenceSelected(choice.index),
-        &tokens,
-        stacked,
-    )]
-    .spacing(tokens.spacing.gap_xs)
-    .width(Length::Fill);
-    if let Some(sequence) = state
-        .model_sequence()
-        .and_then(|index| animation.sequences.get(index))
-    {
-        if let Some(reason) = &sequence.unavailable {
-            controls = controls.push(
-                text(ctx.i18n.trn(
-                    "file-preview-model-animation-unavailable",
-                    &[("reason", Arg::Text(reason))],
-                ))
-                .size(tokens.typography.body_sm),
-            );
-        } else {
-            let sequence_duration = state.model_sequence_duration();
-            let mut play = button(
-                text(ctx.i18n.tr(if state.model_playing() {
-                    "file-preview-model-pause"
-                } else {
-                    "file-preview-model-play"
-                }))
-                .size(tokens.typography.body_sm),
-            )
-            .padding(tokens.spacing.pad_control);
-            if sequence_duration > 0.0 {
-                play = play.on_press(Message::ModelPlaybackToggled);
-            }
-            let position = format!("{:.2}", state.model_cycle() * sequence_duration);
-            let duration = format!("{sequence_duration:.2}");
-            controls = controls.push(
-                row![
-                    play,
-                    text(ctx.i18n.trn(
-                        "file-preview-model-animation-time",
-                        &[
-                            ("position", Arg::Number(&position)),
-                            ("duration", Arg::Number(&duration))
-                        ]
-                    ))
-                    .size(tokens.typography.body_sm)
-                ]
-                .spacing(tokens.spacing.gap_sm)
-                .align_y(Center),
-            );
-            controls = controls.push(
-                iced::widget::slider(
-                    0.0..=1.0,
-                    state.model_cycle(),
-                    Message::ModelAnimationSeeked,
-                )
-                .step(0.001),
-            );
-            for &parameter in &sequence.parameters {
-                let Some(range) = animation.parameters.get(parameter) else {
-                    continue;
-                };
-                let value = state
-                    .model_pose_parameters()
-                    .get(parameter)
-                    .copied()
-                    .unwrap_or_else(|| range.default_value());
-                controls = controls.push(
-                    row![
-                        text(range.name.clone()).size(tokens.typography.body_sm),
-                        iced::widget::slider(
-                            range.start.min(range.end)..=range.start.max(range.end),
-                            value,
-                            move |value| Message::ModelPoseParameterChanged { parameter, value }
-                        )
-                        .step(((range.end - range.start).abs() / 1000.0).max(f32::EPSILON))
-                        .width(Length::Fill),
-                        text(format!("{value:.2}")).size(tokens.typography.body_sm),
-                    ]
-                    .spacing(tokens.spacing.gap_sm)
-                    .align_y(Center),
-                );
-            }
-        }
-    }
-    controls.into()
 }
 
 fn indexed_choices(count: usize, label: impl Fn(usize) -> String) -> Vec<IndexedChoice> {
@@ -873,86 +666,44 @@ fn selector_row<'a>(
     on_selected: impl Fn(IndexedChoice) -> Message + 'a,
     tokens: &Tokens,
 ) -> Element<'a, Message> {
-    selector_row_layout(label, options, selected, on_selected, tokens, false)
-}
-
-fn selector_row_layout<'a>(
-    label: String,
-    options: Vec<IndexedChoice>,
-    selected: Option<usize>,
-    on_selected: impl Fn(IndexedChoice) -> Message + 'a,
-    tokens: &Tokens,
-    stacked: bool,
-) -> Element<'a, Message> {
     let tokens = *tokens;
-    let label = text(label)
-        .size(tokens.typography.body_sm)
-        .font(Font {
-            weight: iced::font::Weight::Bold,
-            ..Font::default()
-        })
-        .width(if stacked {
-            Length::Fill
-        } else {
-            Length::Fixed(INFO_LABEL_WIDTH * tokens.text_scale())
-        });
-    let field = select::field(
-        selected
-            .and_then(|index| options.get(index))
-            .map(|choice| choice.label.clone())
-            .unwrap_or_default(),
-        options
-            .into_iter()
-            .map(|choice| select::Row {
-                selected: Some(choice.index) == selected,
-                label: choice.label.clone(),
-                on_select: on_selected(choice),
+    row![
+        text(label)
+            .size(tokens.typography.body_sm)
+            .font(Font {
+                weight: iced::font::Weight::Bold,
+                ..Font::default()
             })
-            .collect(),
-        select::Metrics {
-            text_size: tokens.typography.body_sm,
-            padding: Padding::from([tokens.spacing.pad_xs, tokens.spacing.pad_sm]),
-            radius: tokens.radii.sm,
-            max_rows: select::MAX_ROWS,
-        },
-        select::Chevron::Shown,
-        &tokens,
-    );
-    if stacked {
-        column![label, field]
-            .spacing(tokens.spacing.gap_xs)
-            .width(Length::Fill)
-            .into()
-    } else {
-        row![label, field]
-            .align_y(Center)
-            .spacing(tokens.spacing.gap_sm)
-            .into()
-    }
-}
-
-fn gpu_status_warning<'a>(state: &State, ctx: ViewCtx<'a>) -> Option<Element<'a, Message>> {
-    use super::viewer3d::feedback::RenderStatus;
-    let key = match state.render_status() {
-        Some(
-            RenderStatus::Ready { unavailable_images }
-            | RenderStatus::Retiring { unavailable_images },
-        ) if unavailable_images > 0 => "file-preview-gpu-textures-unavailable",
-        Some(RenderStatus::Rejected { .. } | RenderStatus::RetirementTimedOut) => {
-            "file-preview-gpu-rejected"
-        }
-        _ => return None,
-    };
-    Some(
-        text(ctx.i18n.tr(key))
-            .size(ctx.tokens.typography.body)
-            .wrapping(text::Wrapping::WordOrGlyph)
-            .into(),
-    )
+            .width(Length::Fixed(INFO_LABEL_WIDTH * tokens.text_scale())),
+        select::field(
+            selected
+                .and_then(|index| options.get(index))
+                .map(|choice| choice.label.clone())
+                .unwrap_or_default(),
+            options
+                .into_iter()
+                .map(|choice| select::Row {
+                    selected: Some(choice.index) == selected,
+                    label: choice.label.clone(),
+                    on_select: on_selected(choice),
+                })
+                .collect(),
+            select::Metrics {
+                text_size: tokens.typography.body_sm,
+                padding: Padding::from([tokens.spacing.pad_xs, tokens.spacing.pad_sm]),
+                radius: tokens.radii.sm,
+                max_rows: select::MAX_ROWS,
+            },
+            select::Chevron::Shown,
+            &tokens,
+        ),
+    ]
+    .align_y(Center)
+    .spacing(tokens.spacing.gap_sm)
+    .into()
 }
 
 fn model_inspector_rows<'a>(
-    state: &State,
     data: &'a PreviewData,
     model: &'a ModelPreview,
     ctx: ViewCtx<'a>,
@@ -961,7 +712,7 @@ fn model_inspector_rows<'a>(
     let i18n = ctx.i18n;
     let stats = model.scene.stats;
     let material_status = material_status_text(stats.resolved_material_count, stats.material_count);
-    let mut rows = column![
+    let rows = column![
         info_row(
             i18n.tr("file-preview-path"),
             data.entry_path.as_str(),
@@ -1022,59 +773,6 @@ fn model_inspector_rows<'a>(
     ]
     .spacing(tokens.spacing.gap_sm)
     .width(Length::Fill);
-
-    if let Some(warning) = gpu_status_warning(state, ctx) {
-        rows = rows.push(warning);
-    }
-
-    if !model.model_animation_issues.is_empty() {
-        rows = rows.push(info_row(
-            i18n.tr("file-preview-animation-unavailable"),
-            count_text(u32::try_from(model.model_animation_issues.len()).unwrap_or(u32::MAX)),
-            &tokens,
-        ));
-    }
-
-    if model.scene.materials.iter().any(|slot| {
-        matches!(
-            slot.resolution,
-            crate::bridge::materials::MaterialResolutionOutcome::SourceUnavailable
-                | crate::bridge::materials::MaterialResolutionOutcome::IndexUnavailable
-        ) || slot
-            .texture
-            .iter()
-            .chain(slot.texture2.iter())
-            .any(|texture| {
-                texture.load_outcome()
-                    == crate::bridge::materials::TextureLoadOutcome::SourceUnavailable
-            })
-    }) {
-        rows = rows.push(
-            text(i18n.tr("file-preview-map-content-sources-unavailable"))
-                .size(tokens.typography.body)
-                .wrapping(text::Wrapping::WordOrGlyph),
-        );
-    }
-    let budget_rejections = model
-        .scene
-        .materials
-        .iter()
-        .flat_map(|slot| slot.texture.iter().chain(slot.texture2.iter()))
-        .filter(|texture| {
-            matches!(
-                texture.load_outcome(),
-                crate::bridge::materials::TextureLoadOutcome::QualityRejected
-                    | crate::bridge::materials::TextureLoadOutcome::SourceBudgetRejected
-            )
-        })
-        .count();
-    if budget_rejections != 0 {
-        rows = rows.push(info_row(
-            i18n.tr("file-preview-map-texture-budget-rejections"),
-            budget_rejections.to_string(),
-            &tokens,
-        ));
-    }
 
     rows.into()
 }
@@ -1216,7 +914,7 @@ fn particle_inspector_rows<'a>(
     let resolved = preview
         .materials
         .iter()
-        .filter(|slot| slot.texture.is_some() && !slot.is_unavailable())
+        .filter(|slot| slot.texture.is_some())
         .count();
     let mut rows = column![
         info_row(
@@ -1242,14 +940,6 @@ fn particle_inspector_rows<'a>(
     ]
     .spacing(tokens.spacing.gap_sm)
     .width(Length::Fill);
-
-    if preview.has_unavailable_content() {
-        rows = rows.push(
-            text(i18n.tr("file-preview-map-content-sources-unavailable"))
-                .size(tokens.typography.body)
-                .wrapping(text::Wrapping::WordOrGlyph),
-        );
-    }
 
     if let Some(coverage) = preview
         .systems
@@ -1328,225 +1018,6 @@ fn coverage_row<'a>(
     )
 }
 
-#[derive(Clone, Copy)]
-struct MapPreviewParts<'a> {
-    scene: &'a std::sync::Arc<MapPreview>,
-    stats: MapStats,
-    fog: Option<crate::media::preview_model::MapFog>,
-    sky_camera: Option<crate::media::preview_model::MapSkyCamera>,
-    spawn: Option<crate::media::preview_model::MapSpawn>,
-}
-
-fn map_preview<'a>(
-    state: &'a State,
-    data: &'a PreviewData,
-    map: MapPreviewParts<'a>,
-    ctx: ViewCtx<'a>,
-    show_inspector: bool,
-    content_width: f32,
-) -> Element<'a, Message> {
-    let tokens = *ctx.tokens;
-    let i18n = ctx.i18n;
-    let viewer = || {
-        let viewer = container(
-            iced::widget::shader(super::viewer3d::FlyViewer {
-                cpu_executor: ctx.cpu_executor.cloned(),
-                render_feedback: state.render_feedback().cloned().unwrap_or_default(),
-                scene: std::sync::Arc::clone(map.scene),
-                content_id: data.content_id(),
-                fog: map.fog,
-                fog_enabled: state.map_fog_enabled(),
-                sky_camera: map.sky_camera,
-                map_skybox_visible: state.map_skybox_enabled(),
-                visibility_culling: state.map_visibility_enabled(),
-                phy_debug_visible: state.stage_model().is_none() && state.phy_debug_enabled(),
-                stage: state
-                    .stage_model()
-                    .map(|model| super::viewer3d::StagePrimitive {
-                        local_bounds: state.model_bounds(),
-                        animation_pose: state.model_animation_pose(),
-                        model: std::sync::Arc::clone(model),
-                        content_id: state.stage_content_id().unwrap_or_default(),
-                        transform: state.stage_transform().unwrap_or_default(),
-                        live_transform: state.workspace_transform(),
-                        material_tints: state.workspace_material_tints().to_vec(),
-                        skin_remap: state.workspace_skin_remap(),
-                        bodygroup_choices: state.bodygroup_choices().to_vec(),
-                        phy_debug_visible: state.phy_debug_enabled(),
-                    }),
-                spawn: map.spawn,
-                pose: state.fly_pose(),
-                movement_mode: state.fly_movement_mode(),
-                requested_movement_mode: state.requested_movement_mode(),
-                mouse_captured: state.mouse_captured(),
-            })
-            .width(Length::Fill)
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .clip(true)
-        .style(move |_| theme::styles::file_preview_body_well(&tokens));
-
-        map_viewer_with_overlays(viewer.into(), state, map, ctx)
-    };
-
-    if !show_inspector {
-        return viewer();
-    }
-
-    let inspector = || {
-        container(
-            scrollable(
-                column![
-                    container(
-                        text(i18n.tr("file-preview-map-controls"))
-                            .size(tokens.typography.caption)
-                            .color(Color::from(tokens.colors.text_dim))
-                            .wrapping(text::Wrapping::WordOrGlyph),
-                    )
-                    .width(Length::Fill),
-                    stage_inspector(state, ctx),
-                    map_inspector_rows(state, data, map, ctx)
-                ]
-                .spacing(tokens.spacing.gap_sm),
-            )
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .direction(scrollable::Direction::Vertical(
-                theme::styles::vertical_scrollbar(&tokens),
-            ))
-            .style(move |_, status| theme::styles::scrollbar(&tokens, status)),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(tokens.spacing.pad)
-        .style(move |_| theme::styles::file_preview_body_well(&tokens))
-        .into()
-    };
-
-    resizable_inspector(state, &tokens, content_width, viewer, inspector)
-}
-
-pub(super) fn stage_inspector<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Message> {
-    stage_controls(state, ctx, true)
-}
-
-pub(super) fn stage_placement_controls<'a>(
-    state: &'a State,
-    ctx: ViewCtx<'a>,
-) -> Element<'a, Message> {
-    stage_controls(state, ctx, false)
-}
-
-fn stage_controls<'a>(state: &'a State, ctx: ViewCtx<'a>, full: bool) -> Element<'a, Message> {
-    let Some(model) = state.stage_model() else {
-        return Space::new().into();
-    };
-    let tokens = *ctx.tokens;
-    let i18n = ctx.i18n;
-    let mut controls = column![].spacing(tokens.spacing.gap_sm).width(Length::Fill);
-    if full {
-        controls = controls
-            .push(text(i18n.tr("file-preview-stage-title")).size(tokens.typography.body))
-            .push(
-                text(i18n.tr("file-preview-stage-controls"))
-                    .size(tokens.typography.caption)
-                    .wrapping(text::Wrapping::WordOrGlyph),
-            )
-            .push(model_selectors(state, model, ctx, true));
-    }
-    if let Some((position, angles)) = state.stage_fields() {
-        for (rotation, values, key) in [
-            (false, position, "file-preview-stage-position"),
-            (true, angles, "file-preview-stage-rotation"),
-        ] {
-            let mut fields = row![].spacing(tokens.spacing.gap_xs);
-            for (axis, value) in values.iter().enumerate() {
-                let label = if rotation {
-                    ["P", "Y", "R"][axis]
-                } else {
-                    ["X", "Y", "Z"][axis]
-                };
-                fields = fields.push(
-                    column![
-                        text(label).size(tokens.typography.caption),
-                        text_input("", value)
-                            .on_input(move |value| if rotation {
-                                Message::StageRotationEdited { axis, value }
-                            } else {
-                                Message::StagePositionEdited { axis, value }
-                            })
-                            .size(tokens.typography.caption)
-                            .padding(tokens.spacing.pad_xs)
-                            .style(move |_, status| theme::styles::input(&tokens, status))
-                    ]
-                    .width(Length::Fill),
-                );
-            }
-            controls = controls
-                .push(text(i18n.tr(key)).size(tokens.typography.caption))
-                .push(fields);
-        }
-    }
-    let undo = full_width_action(
-        i18n.tr("file-preview-stage-undo"),
-        Message::StageUndoRequested,
-        tokens.typography.caption,
-        &tokens,
-    );
-    controls = controls
-        .push(full_width_action(
-            i18n.tr("file-preview-stage-place-ahead"),
-            Message::StagePlaceAheadRequested,
-            tokens.typography.caption,
-            &tokens,
-        ))
-        .push(full_width_action(
-            i18n.tr("file-preview-stage-reset"),
-            Message::StageResetRequested,
-            tokens.typography.caption,
-            &tokens,
-        ))
-        .push(
-            undo.on_press_maybe(
-                state
-                    .stage_can_undo()
-                    .then_some(Message::StageUndoRequested),
-            ),
-        );
-    controls = controls.push(
-        full_width_action(
-            i18n.tr("file-preview-stage-drop"),
-            Message::StageDropRequested,
-            tokens.typography.caption,
-            &tokens,
-        )
-        .on_press_maybe(
-            (state.stage_can_drop() && !state.stage_falling())
-                .then_some(Message::StageDropRequested),
-        ),
-    );
-    if full && !model.scene.phy_debug_meshes.is_empty() {
-        controls = controls.push(phy_debug_checkbox(state, ctx));
-    }
-    if full && model.scene.phy_debug_meshes.is_empty() {
-        controls = controls.push(
-            text(i18n.tr("file-preview-stage-no-collision"))
-                .size(tokens.typography.caption)
-                .wrapping(text::Wrapping::WordOrGlyph),
-        );
-    }
-    if full {
-        controls = controls.push(
-            text(i18n.tr("file-preview-stage-placement-only"))
-                .size(tokens.typography.caption)
-                .wrapping(text::Wrapping::WordOrGlyph),
-        );
-    }
-    controls.into()
-}
-
 fn resizable_inspector<'a>(
     state: &'a State,
     tokens: &Tokens,
@@ -1607,350 +1078,11 @@ pub(super) fn effective_inspector_ratio(ratio: f32, width: f32) -> f32 {
     )
 }
 
-fn map_viewer_with_overlays<'a>(
-    viewer: Element<'a, Message>,
-    state: &'a State,
-    map: MapPreviewParts<'a>,
-    ctx: ViewCtx<'a>,
-) -> Element<'a, Message> {
-    let tokens = *ctx.tokens;
-    let mut layered = viewer;
-    if let Some(speed) = state.fly_speed_readout() {
-        layered = iced::widget::stack![layered, speed_readout_overlay(speed, &tokens)]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
-    }
-    if !state.mouse_captured() && scene_supports_walk(map.scene) {
-        let active_mode = active_movement_mode(state, map.spawn);
-        layered = iced::widget::stack![layered, mode_pill_overlay(active_mode, ctx)]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
-    }
-    layered
-}
-
-fn speed_readout_overlay<'a>(speed: f32, tokens: &Tokens) -> Element<'a, Message> {
-    let tokens = *tokens;
-    let readout = container(
-        text(format_fly_speed(speed))
-            .size(tokens.typography.body_sm)
-            .font(Font {
-                weight: iced::font::Weight::Bold,
-                ..Font::default()
-            }),
-    )
-    .padding([tokens.spacing.pad_xs, tokens.spacing.pad_sm])
-    .style(move |_| theme::styles::file_preview_speed_readout(&tokens));
-    let overlay = column![
-        row![Space::new().width(Length::Fill), readout].width(Length::Fill),
-        Space::new().height(Length::Fill),
-    ]
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .padding(tokens.spacing.pad_sm);
-
-    overlay.into()
-}
-
-fn mode_pill_overlay(active_mode: MovementMode, ctx: ViewCtx<'_>) -> Element<'_, Message> {
-    let tokens = *ctx.tokens;
-    let pill = mode_pill(active_mode, ctx);
-    column![
-        Space::new().height(Length::Fill),
-        row![pill, Space::new().width(Length::Fill)].width(Length::Fill)
-    ]
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .padding(tokens.space(MODE_PILL_MARGIN))
-    .into()
-}
-
-fn mode_pill(active_mode: MovementMode, ctx: ViewCtx<'_>) -> Element<'_, Message> {
-    let tokens = *ctx.tokens;
-    let i18n = ctx.i18n;
-    container(
-        row![
-            mode_pill_slot(
-                MovementMode::Walk,
-                active_mode,
-                assets::icons::mode_walk(),
-                i18n.tr("file-preview-mode-walk-tooltip"),
-                &tokens,
-            ),
-            mode_pill_slot(
-                MovementMode::Fly,
-                active_mode,
-                assets::icons::mode_fly(),
-                i18n.tr("file-preview-mode-fly-tooltip"),
-                &tokens,
-            ),
-        ]
-        .spacing(tokens.space(MODE_PILL_SLOT_GAP)),
-    )
-    .padding(tokens.space(MODE_PILL_PADDING))
-    .style(|_| mode_pill_style())
-    .into()
-}
-
-fn mode_pill_slot<'a>(
-    mode: MovementMode,
-    active_mode: MovementMode,
-    icon_handle: iced::widget::svg::Handle,
-    tooltip: String,
-    tokens: &Tokens,
-) -> Element<'a, Message> {
-    let active = mode == active_mode;
-    let icon_color = Color::from_rgba(1.0, 1.0, 1.0, if active { 1.0 } else { 0.4 });
-    let slot = button(
-        container(icon(
-            icon_handle,
-            icon_color,
-            tokens.icon_size(MODE_PILL_ICON_SIZE),
-        ))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill),
-    )
-    .width(Length::Fixed(tokens.row_height(MODE_PILL_SLOT_WIDTH)))
-    .height(Length::Fixed(tokens.row_height(MODE_PILL_SLOT_HEIGHT)))
-    .padding(0)
-    .on_press_maybe((!active).then_some(Message::MovementModeSelected(mode)))
-    .style(move |_, _| mode_pill_slot_style(active));
-
-    tooltip_widget::below(slot, tooltip, tokens, tokens.dims.tooltip_max_width)
-}
-
-fn scene_supports_walk(scene: &MapPreview) -> bool {
-    scene
-        .walk_collision
-        .as_ref()
-        .is_some_and(|collision| !collision.is_empty())
-}
-
-fn active_movement_mode(
-    state: &State,
-    spawn: Option<crate::media::preview_model::MapSpawn>,
-) -> MovementMode {
-    state.fly_movement_mode().unwrap_or_else(|| {
-        if spawn.is_some() {
-            MovementMode::Walk
-        } else {
-            MovementMode::Fly
-        }
-    })
-}
-
-fn mode_pill_style() -> iced::widget::container::Style {
-    iced::widget::container::Style {
-        text_color: Some(Color::WHITE),
-        background: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.55).into()),
-        border: Border {
-            color: Color::from_rgba(1.0, 1.0, 1.0, 0.14),
-            width: 1.0,
-            radius: border::radius(999.0),
-        },
-        shadow: Shadow::default(),
-        snap: true,
-    }
-}
-
-fn mode_pill_slot_style(active: bool) -> iced::widget::button::Style {
-    iced::widget::button::Style {
-        background: active.then(|| Color::from_rgba(1.0, 1.0, 1.0, 0.16).into()),
-        text_color: Color::WHITE,
-        border: Border {
-            radius: border::radius(999.0),
-            ..Border::default()
-        },
-        shadow: Shadow::default(),
-        snap: true,
-    }
-}
-
-fn format_fly_speed(speed: f32) -> String {
-    format!("{speed:.1}x")
-}
-
-fn map_inspector_rows<'a>(
-    state: &'a State,
-    data: &'a PreviewData,
-    map: MapPreviewParts<'a>,
-    ctx: ViewCtx<'a>,
-) -> Element<'a, Message> {
-    let stats = map.stats;
-    let tokens = *ctx.tokens;
-    let i18n = ctx.i18n;
-    let material_status = material_status_text(stats.resolved_material_count, stats.material_count);
-    let mut rows = map_render_controls(state, ctx);
-    let preparation = &map.scene.texture_preparation;
-    if !map.scene.model_animation_issues.is_empty() {
-        rows = rows.push(info_row(
-            i18n.tr("file-preview-animation-unavailable"),
-            count_text(u32::try_from(map.scene.model_animation_issues.len()).unwrap_or(u32::MAX)),
-            &tokens,
-        ));
-    }
-    if let Some(warning) = gpu_status_warning(state, ctx) {
-        rows = rows.push(warning);
-    }
-    if preparation.archive_indexes.rejected_archives != 0 {
-        rows = rows.push(
-            text(i18n.tr("file-preview-map-archive-index-rejected"))
-                .size(tokens.typography.body)
-                .wrapping(text::Wrapping::WordOrGlyph),
-        );
-    }
-    if !preparation.source_discovery.failures.is_empty() {
-        rows = rows.push(
-            text(i18n.tr("file-preview-map-content-sources-unavailable"))
-                .size(tokens.typography.body)
-                .wrapping(text::Wrapping::WordOrGlyph),
-        );
-    }
-    let rejected = preparation.source_rejections + preparation.resident_rejections;
-    if rejected != 0 {
-        rows = rows.push(info_row(
-            i18n.tr("file-preview-map-texture-budget-rejections"),
-            count_text(u32::try_from(rejected).unwrap_or(u32::MAX)),
-            &tokens,
-        ));
-    }
-    if stats.skipped_prop_count != 0 {
-        rows = rows.push(info_row(
-            i18n.tr("file-preview-map-skipped-props"),
-            count_text(stats.skipped_prop_count),
-            &tokens,
-        ));
-    }
-    if stats.invalid_detail_leaves != 0 {
-        rows = rows.push(info_row(
-            i18n.tr("file-preview-map-invalid-detail-leaves"),
-            count_text(stats.invalid_detail_leaves),
-            &tokens,
-        ));
-    }
-    rows = rows.push(info_row(
-        i18n.tr("file-preview-path"),
-        data.entry_path.as_str(),
-        &tokens,
-    ));
-    let rows = rows
-        .push(info_row(
-            i18n.tr("file-preview-size"),
-            format_bytes(data.size_bytes, i18n),
-            &tokens,
-        ))
-        .push(info_row(
-            i18n.tr("file-preview-map-faces"),
-            count_text(stats.face_count),
-            &tokens,
-        ))
-        .push(info_row(
-            i18n.tr("file-preview-map-displacements"),
-            count_text(stats.displacement_count),
-            &tokens,
-        ))
-        .push(info_row(
-            i18n.tr("file-preview-map-entities"),
-            count_text(stats.entity_count),
-            &tokens,
-        ))
-        .push(info_row(
-            i18n.tr("file-preview-map-materials"),
-            material_status,
-            &tokens,
-        ))
-        .push(info_row(
-            i18n.tr("file-preview-map-version"),
-            count_text(stats.version),
-            &tokens,
-        ))
-        .push(Space::new().height(tokens.spacing.gap))
-        .push(full_width_action(
-            i18n.tr("file-preview-extract"),
-            Message::ExtractRequested,
-            tokens.typography.body,
-            &tokens,
-        ));
-
-    rows.into()
-}
-
-pub(super) fn map_render_controls<'a>(
-    state: &'a State,
-    ctx: ViewCtx<'a>,
-) -> iced::widget::Column<'a, Message> {
-    let tokens = *ctx.tokens;
-    let i18n = ctx.i18n;
-    let mut rows = column![].spacing(tokens.spacing.gap_sm).width(Length::Fill);
-    if let Some(PreviewContent::Map { scene, .. }) = state.current().map(|data| &data.content) {
-        rows = rows.push(
-            checkbox(scene.texture_preparation.max_dimension.is_some())
-                .label(i18n.tr("file-preview-map-reduced-textures"))
-                .on_toggle(Message::MapReducedTextureDetailToggled)
-                .text_size(tokens.typography.body)
-                .style(move |_, status| theme::styles::checkbox(&tokens, status)),
-        );
-    }
-    if state.map_visibility_control_visible() {
-        rows = rows.push(
-            checkbox(state.map_visibility_enabled())
-                .label(i18n.tr("file-preview-map-visibility-culling"))
-                .on_toggle(Message::MapVisibilityToggled)
-                .text_size(tokens.typography.body)
-                .style(move |_, status| theme::styles::checkbox(&tokens, status)),
-        );
-    }
-    if state.map_fog_control_visible() {
-        rows = rows.push(
-            checkbox(state.map_fog_enabled())
-                .label(i18n.tr("file-preview-map-fog"))
-                .on_toggle(Message::MapFogToggled)
-                .text_size(tokens.typography.body)
-                .style(move |_, status| theme::styles::checkbox(&tokens, status)),
-        );
-    }
-    if state.map_skybox_control_visible() {
-        rows = rows.push(
-            checkbox(state.map_skybox_enabled())
-                .label(i18n.tr("file-preview-map-3d-skybox"))
-                .on_toggle(Message::MapSkyboxToggled)
-                .text_size(tokens.typography.body)
-                .style(move |_, status| theme::styles::checkbox(&tokens, status)),
-        );
-    }
-    if state.stage_model().is_none() && state.phy_debug_control_visible() {
-        rows = rows.push(phy_debug_checkbox(state, ctx));
-    }
-    rows
-}
-
 fn phy_debug_checkbox<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Message> {
     let tokens = *ctx.tokens;
     let i18n = ctx.i18n;
-    let scene = state.stage_model().map(|model| &model.scene).or_else(|| {
-        match state.current().map(|data| &data.content) {
-            Some(PreviewContent::Model(model)) => Some(&model.scene),
-            _ => None,
-        }
-    });
-    let label = scene.map_or_else(
-        || i18n.tr("file-preview-map-phy-debug"),
-        |scene| {
-            i18n.trn(
-                "models-collision-preview",
-                &[(
-                    "count",
-                    crate::i18n::Arg::Number(&scene.phy_debug_meshes.len().to_string()),
-                )],
-            )
-        },
-    );
     checkbox(state.phy_debug_enabled())
-        .label(label)
+        .label(i18n.tr("file-preview-model-phy-debug"))
         .on_toggle(Message::PhyDebugToggled)
         .text_size(tokens.typography.body)
         .style(move |_, status| theme::styles::checkbox(&tokens, status))
@@ -1981,9 +1113,8 @@ fn info_row<'a>(
         text(value.into())
             .size(tokens.typography.body_sm)
             .wrapping(text::Wrapping::WordOrGlyph)
-            .width(Length::FillPortion(1)),
+            .width(Length::Fill),
     ]
-    .width(Length::Fill)
     .align_y(Center)
     .spacing(tokens.spacing.gap_sm)
     .into()
@@ -2048,7 +1179,6 @@ fn capture_file_preview_display_fixtures() {
     )
     .unwrap();
     let request = PreviewRequest {
-        cancellation: Default::default(),
         request_id: Generation::INITIAL,
         archive: Arc::new(PreviewArchiveSource::Gma(Arc::new(archive))),
         entry_path: "lua/radio/client.lua".into(),
@@ -2056,7 +1186,6 @@ fn capture_file_preview_display_fixtures() {
         size_bytes: 2048,
         crc32: 1234,
         bypass_size_limits: false,
-        map_texture_quality: Default::default(),
     };
     let mut state = State::default();
     let request = state.begin_open(request);

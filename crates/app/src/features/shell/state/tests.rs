@@ -125,15 +125,8 @@ fn route_labels_cover_all_sidebar_items() {
         "installed-addons",
         "downloader",
         "size-analyzer",
-        #[cfg(feature = "experimental-models")]
-        "models",
     ];
-    assert_eq!(
-        Route::navigation()
-            .map(Route::label_key)
-            .collect::<Vec<_>>(),
-        expected
-    );
+    assert_eq!(Route::ALL.map(Route::label_key), expected);
 }
 
 #[test]

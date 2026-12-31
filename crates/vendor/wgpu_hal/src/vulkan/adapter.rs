@@ -588,10 +588,6 @@ impl PhysicalDeviceFeatures {
         );
         dl_flags.set(Df::CUBE_ARRAY_TEXTURES, self.core.image_cube_array != 0);
         dl_flags.set(Df::ANISOTROPIC_FILTERING, self.core.sampler_anisotropy != 0);
-        features.set(
-            F::INDEPENDENT_ANISOTROPIC_MIP_FILTER | F::NATIVE_ANISOTROPIC_POINT_FILTERING,
-            self.core.sampler_anisotropy != 0,
-        );
         dl_flags.set(
             Df::FRAGMENT_WRITABLE_STORAGE,
             self.core.fragment_stores_and_atomics != 0,

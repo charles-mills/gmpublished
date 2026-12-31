@@ -2,7 +2,7 @@
 
 gmpublished is a web-view free fork of [gmpublisher](https://github.com/WilliamVenner/gmpublisher), built with [Iced](https://iced.rs/).
 
-On top of the features offered by (and thanks to) gmpublisher, it includes full in-app preview tools for maps, models, code, materials and audio. Click [here](#compared-to-gmpublisher) for a more detailed comparison.
+On top of the features offered by (and thanks to) gmpublisher, it includes full in-app preview tools for models, code, materials and audio. Click [here](#compared-to-gmpublisher) for a more detailed comparison.
 
 ## Installation
 
@@ -33,8 +33,6 @@ yay -S gmpublished-bin
 <img alt="the addon size analyzer" src="https://github.com/user-attachments/assets/75716efa-4e85-4a8b-8e34-d61b774a7d37" />
 <img alt="the code previewer" src="https://github.com/user-attachments/assets/e6fb6f8b-7ecf-4d54-a9a4-fb21498f6604" />
 <img alt="the model previewer" src="https://github.com/user-attachments/assets/335d1504-5795-47da-8db3-4195f19a89ed" />
-<img alt="the map previewer (1/2)" src="https://github.com/user-attachments/assets/aabbe28f-0fe1-4037-bb1d-eb374dfc1265" />
-<img alt="the map previewer (2/2)" src="https://github.com/user-attachments/assets/716afb57-5315-4fc6-aa07-720b955ae6f8" />
 
 ## Compared to gmpublisher
 
@@ -44,7 +42,7 @@ gmpublished is implemented in [Iced](https://iced.rs/), and so doesn't require a
 
 ### In-app Previewer
 
-All addons can be previewed in the app, including their map files, models, textures, sounds, and code. When previewing maps, both walk and fly modes are supported, including jump and crouch; standard gmod controls are used (v to toggle fly, et cetera).
+All addons can be previewed in the app, including their models, textures, sounds, and code.
 
 ### UI and Navigation
 

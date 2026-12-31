@@ -79,7 +79,6 @@ where
                 surface_version,
                 renderer,
                 mouse_interaction: mouse::Interaction::None,
-                cursor_captured: false,
                 redraw_at: None,
                 occluded: false,
                 preedit: None,
@@ -169,7 +168,6 @@ where
     pub state: State<P>,
     pub exit_on_close_request: bool,
     pub mouse_interaction: mouse::Interaction,
-    pub cursor_captured: bool,
     pub surface: C::Surface,
     pub surface_version: u64,
     pub renderer: P::Renderer,
@@ -258,43 +256,7 @@ where
         }
     }
 
-    pub fn capture_cursor(&mut self, captured: bool) -> Result<(), String> {
-        use winit::window::CursorGrabMode;
-
-        let result = if captured {
-            if !self.raw.has_focus() {
-                return Err(
-                    "Cannot capture the cursor in an unfocused window".into()
-                );
-            }
-            self.raw
-                .set_cursor_grab(CursorGrabMode::Locked)
-                .or_else(|_| self.raw.set_cursor_grab(CursorGrabMode::Confined))
-                .map_err(|error| error.to_string())
-        } else {
-            self.raw
-                .set_cursor_grab(CursorGrabMode::None)
-                .map_err(|error| error.to_string())
-        };
-        if captured && let Err(error) = &result {
-            return Err(error.clone());
-        }
-        self.cursor_captured = captured;
-        self.raw.set_cursor_visible(!captured);
-        // Force the next widget interaction to restore its usual cursor icon.
-        self.mouse_interaction = if captured {
-            mouse::Interaction::Hidden
-        } else {
-            mouse::Interaction::None
-        };
-        self.raw.request_redraw();
-        result
-    }
-
     pub fn update_mouse(&mut self, interaction: mouse::Interaction) {
-        if self.cursor_captured {
-            return;
-        }
         if interaction != self.mouse_interaction {
             if let Some(icon) = conversion::mouse_interaction(interaction) {
                 self.raw.set_cursor(icon);
