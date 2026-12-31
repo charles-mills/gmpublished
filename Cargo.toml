@@ -72,7 +72,7 @@ unnecessary_wraps = "warn"
 needless_pass_by_ref_mut = "warn"
 
 [workspace.package]
-version = "0.2.5"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.96"
 authors = [

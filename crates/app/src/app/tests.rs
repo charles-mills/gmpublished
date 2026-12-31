@@ -189,6 +189,62 @@ fn destination_overlay_layers_over_preview_and_closes_first() {
 }
 
 #[test]
+fn empty_workshop_publish_button_opens_a_new_addon_in_the_full_app() {
+    for (width, grid_width) in [(600.0, 480), (1280.0, 1160)] {
+        let mut app = App::new_for_test();
+        let _ = app.update(RootMessage::BackendEvent(
+            BackendRuntimeEvent::SteamConnected,
+        ));
+        let _ = app.update(RootMessage::MyWorkshop(my_workshop::Message::Grid(
+            crate::widgets::addon_grid::Message::ViewportResized(grid_width, 500),
+        )));
+        let _ = app.update(RootMessage::MyWorkshop(
+            my_workshop::Message::PageCompleted(
+                Generation::from_raw(1),
+                1,
+                Ok(my_workshop::PageResult {
+                    page: 1,
+                    total: 0,
+                    rows: Vec::new(),
+                }),
+            ),
+        ));
+        assert!(app.state.features.my_workshop.is_loaded_and_empty());
+
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            Size::new(width, 720.0),
+            app.view(),
+        );
+        ui.find(app.state.i18n.tr("my-workshop-empty-title").as_str())
+            .unwrap();
+        ui.click(app.state.i18n.tr("publish-new").as_str()).unwrap();
+        let click = ui
+            .into_messages()
+            .find(|message| matches!(message, RootMessage::MyWorkshop(_)))
+            .expect("the visible Publish New button should respond to clicks");
+        let messages = task_messages(app.update(click));
+        assert!(matches!(
+            messages.as_slice(),
+            [RootMessage::PreparePublish(
+                prepare_publish::Message::OpenRequested {
+                    target: prepare_publish::OpenTarget::New,
+                    ..
+                }
+            )]
+        ));
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert_eq!(
+            app.state.features.modal_stack.active(),
+            Some(modal_stack::ActiveModal::PreparePublish)
+        );
+        assert!(app.state.features.prepare_publish.open());
+    }
+}
+
+#[test]
 fn prepare_publish_open_claims_modal_stack_slot() {
     let mut app = App::new_for_test();
 
@@ -1015,6 +1071,24 @@ fn settings_executor_modal_close_starts_close_animation() {
         Some(modal_stack::ActiveModal::Settings)
     );
     assert!(!app.state.features.modal_stack.interactive());
+}
+
+#[test]
+fn models_shortcut_requires_the_experimental_feature() {
+    let shortcut = map_global_shortcut(
+        &keyboard::Key::Character("5".into()),
+        keyboard::Modifiers::COMMAND,
+    );
+    if cfg!(feature = "experimental-models") {
+        assert!(matches!(
+            shortcut,
+            Some(RootMessage::GlobalShortcut(GlobalShortcut::NavigateRoute(
+                shell::Route::Models
+            )))
+        ));
+    } else {
+        assert!(shortcut.is_none());
+    }
 }
 
 #[test]

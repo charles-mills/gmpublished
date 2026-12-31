@@ -15,6 +15,8 @@ name = "gmpublished"
 path = "src/main.rs"
 
 [features]
+# Expose the unfinished Models workspace in navigation. Model previews are always available.
+experimental-models = []
 # Developer-only context-menu actions for simulating subscriber changes and
 # hiding addons from the current in-memory session.
 debug = []

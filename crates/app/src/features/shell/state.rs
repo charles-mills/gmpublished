@@ -22,6 +22,12 @@ mapped_enum_with_all! {
 }
 
 impl Route {
+    pub(crate) fn navigation() -> impl Iterator<Item = Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|route| *route != Self::Models || cfg!(feature = "experimental-models"))
+    }
+
     pub(crate) fn icon(self) -> svg::Handle {
         match self {
             Self::MyWorkshop => assets::icons::route_my_workshop(),

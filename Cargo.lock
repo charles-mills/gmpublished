@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "gmpublished"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -1930,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "gmpublished-backend"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "arc-swap",
  "base64 0.13.1",
@@ -1963,7 +1963,7 @@ dependencies = [
 
 [[package]]
 name = "gmpublished-domain"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "gmpublished-domain",

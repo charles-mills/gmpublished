@@ -14,18 +14,11 @@ pub const GRID_KEY: &str = "my-workshop-grid";
 
 pub fn view<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Message> {
     let tokens = *ctx.tokens;
-    let title = row![
-        text(ctx.i18n.tr("my-workshop"))
-            .size(tokens.typography.title_lg)
-            .font(crate::theme::styles::inter_font(
-                iced::font::Weight::Semibold
-            )),
-        text(state.total_count().max(state.loaded_count()).to_string())
-            .size(tokens.typography.body)
-            .color(Color::from(tokens.colors.text_dim)),
-    ]
-    .spacing(tokens.spacing.gap_sm)
-    .align_y(iced::Center);
+    let title = text(ctx.i18n.tr("my-workshop"))
+        .size(tokens.typography.title_lg)
+        .font(crate::theme::styles::inter_font(
+            iced::font::Weight::Semibold,
+        ));
     let publish = button(text(ctx.i18n.tr("publish-new")).size(tokens.typography.body))
         .padding([tokens.spacing.pad_control_y, tokens.spacing.pad_control_x])
         .on_press(Message::Grid(addon_grid::Message::CardClicked(

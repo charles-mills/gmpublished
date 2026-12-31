@@ -2240,21 +2240,15 @@ fn map_global_shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> O
         keyboard::Key::Character(",") => {
             Some(RootMessage::GlobalShortcut(GlobalShortcut::ToggleSettings))
         }
-        keyboard::Key::Character("1") => Some(RootMessage::GlobalShortcut(
-            GlobalShortcut::NavigateRoute(shell::Route::MyWorkshop),
-        )),
-        keyboard::Key::Character("2") => Some(RootMessage::GlobalShortcut(
-            GlobalShortcut::NavigateRoute(shell::Route::InstalledAddons),
-        )),
-        keyboard::Key::Character("3") => Some(RootMessage::GlobalShortcut(
-            GlobalShortcut::NavigateRoute(shell::Route::Downloader),
-        )),
-        keyboard::Key::Character("4") => Some(RootMessage::GlobalShortcut(
-            GlobalShortcut::NavigateRoute(shell::Route::SizeAnalyzer),
-        )),
-        keyboard::Key::Character("5") => Some(RootMessage::GlobalShortcut(
-            GlobalShortcut::NavigateRoute(shell::Route::Models),
-        )),
+        keyboard::Key::Character(key) => {
+            let [digit @ b'1'..=b'9'] = key.as_bytes() else {
+                return None;
+            };
+            let route = shell::Route::navigation().nth(usize::from(*digit - b'1'))?;
+            Some(RootMessage::GlobalShortcut(GlobalShortcut::NavigateRoute(
+                route,
+            )))
+        }
         _ => None,
     }
 }

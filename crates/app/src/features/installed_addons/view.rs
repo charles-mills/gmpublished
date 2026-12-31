@@ -1,4 +1,4 @@
-use iced::widget::{column, row, text};
+use iced::widget::{column, text};
 use iced::{Color, Element, Length};
 
 use crate::assets;
@@ -14,18 +14,11 @@ pub const GRID_KEY: &str = "installed-addons-grid";
 
 pub fn view<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Message> {
     let tokens = ctx.tokens;
-    let title = row![
-        text(ctx.i18n.tr("installed-addons"))
-            .size(tokens.typography.title_lg)
-            .font(crate::theme::styles::inter_font(
-                iced::font::Weight::Semibold
-            )),
-        text(state.row_count().to_string())
-            .size(tokens.typography.body)
-            .color(Color::from(tokens.colors.text_dim)),
-    ]
-    .spacing(tokens.spacing.gap_sm)
-    .align_y(iced::Center);
+    let title = text(ctx.i18n.tr("installed-addons"))
+        .size(tokens.typography.title_lg)
+        .font(crate::theme::styles::inter_font(
+            iced::font::Weight::Semibold,
+        ));
     let mut header = column![title].spacing(tokens.spacing.gap_sm);
     if let Some(status) = status_line(state, ctx.i18n) {
         header = header.push(
