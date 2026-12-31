@@ -2,9 +2,10 @@ use std::{collections::HashMap, ops::Range, time::Instant};
 
 #[cfg(test)]
 use iced::Task;
-use iced::widget::{Space, column, container, mouse_area, row, scrollable, sensor, text};
+use iced::widget::{Space, column, container, row, scrollable, sensor, text};
 use iced::{Element, Length, Point, Rectangle, Size, Vector};
 
+mod hover;
 mod reflow;
 
 #[cfg(test)]
@@ -28,7 +29,7 @@ pub struct State {
     visible_rows: VisibleRowRange,
     last_reported_visible_rows: VisibleRowRange,
     last_reported_visible_items: Range<usize>,
-    cursor: Option<Point>,
+    cursor: std::cell::Cell<Option<Point>>,
     hovered_id: Option<CardId>,
     loading: bool,
     has_more_pages: bool,
@@ -58,7 +59,7 @@ impl Default for State {
             visible_rows: VisibleRowRange::empty(),
             last_reported_visible_rows: VisibleRowRange::empty(),
             last_reported_visible_items: 0..0,
-            cursor: None,
+            cursor: std::cell::Cell::new(None),
             hovered_id: None,
             loading: false,
             has_more_pages: false,
@@ -250,6 +251,7 @@ impl State {
 
     fn patch_items_at(&mut self, updates: Vec<(usize, Item)>, now: Instant) -> Vec<Message> {
         let mut changed = false;
+        let mut layout_changed = false;
         for (index_hint, mut item) in updates {
             let slot = match self.items.get_mut(index_hint) {
                 Some(slot) if slot.id() == item.id() => Some(slot),
@@ -258,6 +260,13 @@ impl State {
             let Some(slot) = slot else {
                 continue;
             };
+            // A patch cannot reorder or resize the grid. Only the title
+            // contributes to row geometry at the current width and metrics.
+            layout_changed |= item.card.display_title() != slot.card.display_title();
+            #[cfg(test)]
+            {
+                layout_changed |= item.preferred_height_override != slot.preferred_height_override;
+            }
             item.preserve_card_motion(slot.card());
             *slot = item;
             changed = true;
@@ -266,6 +275,10 @@ impl State {
             return Vec::new();
         }
 
+        if !layout_changed {
+            // Metadata can still enable or disable a stationary hover target.
+            return self.reconcile_hover(now);
+        }
         // Keep the first visible row stationary when patched titles change heights above it.
         let anchor_row = self.visible_rows.start;
         let anchor_top = self.layout.top_offset(anchor_row);
@@ -543,6 +556,13 @@ impl State {
         )
     }
 
+    // Retain sub-card moves for hit testing when the content scrolls under
+    // a stationary pointer. Only identity changes need an application update.
+    fn track_pointer(&self, position: Option<Point>, now: Instant) -> bool {
+        self.cursor.replace(position) != position
+            && self.hover_target_id_at(now) != self.hovered_id.as_ref()
+    }
+
     fn reconcile_hover(&mut self, now: Instant) -> Vec<Message> {
         let target_id = self.hover_target_id_at(now).cloned();
         if target_id == self.hovered_id {
@@ -570,7 +590,7 @@ impl State {
     }
 
     fn hover_target_id_at(&self, now: Instant) -> Option<&CardId> {
-        let cursor = self.cursor?;
+        let cursor = self.cursor.get()?;
         if self.reflow_motion.needs_ticks() {
             return self.render_item_range().rev().find_map(|index| {
                 let item = self.items.get(index)?;
@@ -648,7 +668,10 @@ pub enum Message {
     CardPressed(CardId),
     CardReleased(CardId),
     CardContextRequested(CardId, Point),
+    PointerChanged,
+    #[cfg(test)]
     CursorMoved(Point),
+    #[cfg(test)]
     CursorLeft,
     CardHoverChanged(CardId, bool),
     /// Relay as relative `scroll_by`. The mirrored offset is rounded by
@@ -679,15 +702,18 @@ fn apply_at(state: &mut State, message: &Message, now: Instant) -> Vec<Message> 
         Message::ViewportResized(width, height) => {
             state.set_viewport_size_at(Size::new(width as f32, height as f32), now)
         }
+        Message::PointerChanged => state.reconcile_hover(now),
+        #[cfg(test)]
         Message::CursorMoved(position) => {
-            state.cursor = Some(Point::new(
+            state.cursor.set(Some(Point::new(
                 finite_nonnegative(position.x),
                 finite_nonnegative(position.y),
-            ));
+            )));
             state.reconcile_hover(now)
         }
+        #[cfg(test)]
         Message::CursorLeft => {
-            state.cursor = None;
+            state.cursor.set(None);
             state.reconcile_hover(now)
         }
         Message::VisibleRangeChanged(_, _) => Vec::new(),
@@ -787,7 +813,8 @@ fn view_at<'a>(
         .style(move |_, status| theme::styles::scrollbar(&tokens, status))
         .on_scroll(|viewport| Message::Scrolled(float_to_u32(viewport.absolute_offset().y)));
 
-    mouse_area(
+    hover::track(
+        state,
         sensor(content)
             .key(key)
             .on_show(|size| {
@@ -797,9 +824,6 @@ fn view_at<'a>(
                 Message::ViewportResized(float_to_u32(size.width), float_to_u32(size.height))
             }),
     )
-    .on_move(Message::CursorMoved)
-    .on_exit(Message::CursorLeft)
-    .into()
 }
 
 #[expect(

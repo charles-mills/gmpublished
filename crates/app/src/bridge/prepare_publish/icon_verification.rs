@@ -97,11 +97,7 @@ fn verify_gif_icon(
         .iter()
         .map(|frame| {
             (
-                image::Handle::from_rgba(
-                    frame.width(),
-                    frame.height(),
-                    frame.rgba_bytes().to_vec(),
-                ),
+                image::Handle::from_rgba(frame.width(), frame.height(), frame.pixels()),
                 frame.delay(),
                 frame.width(),
                 frame.height(),

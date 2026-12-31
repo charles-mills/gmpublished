@@ -161,8 +161,14 @@ impl App {
             window::Event::Rescaled(scale_factor) => {
                 self.apply_window_scale_factor(id, *scale_factor)
             }
+            window::Event::Occluded(hidden) => {
+                self.activity.occluded = *hidden;
+                self.state.set_window_focused(self.activity.active());
+                self.grid_thumbnail_demands()
+            }
             window::Event::Focused => {
-                self.state.set_window_focused(true);
+                self.activity.focused = true;
+                self.state.set_window_focused(self.activity.active());
                 // AppKit can reset the traffic-light frames while the window is in the background.
                 Task::batch([
                     self.traffic_light_position_task(id),
@@ -170,6 +176,7 @@ impl App {
                 ])
             }
             window::Event::Unfocused => {
+                self.activity.focused = false;
                 self.state.set_window_focused(false);
                 Task::batch([
                     self.release_preview_mouse_capture_task(),
@@ -598,6 +605,7 @@ impl App {
         super::sync_search_installed_addons(&self.environment.ctx, snapshot.as_ref());
 
         Task::batch([
+            self.refresh_quick_query(),
             self.my_workshop_thumbnail_demands(),
             self.installed_addons_thumbnail_demands(),
             self.size_analyzer_thumbnail_demands(),

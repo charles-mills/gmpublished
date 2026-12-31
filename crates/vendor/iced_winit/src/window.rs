@@ -81,6 +81,7 @@ where
                 mouse_interaction: mouse::Interaction::None,
                 cursor_captured: false,
                 redraw_at: None,
+                occluded: false,
                 preedit: None,
                 ime_state: None,
             },
@@ -173,6 +174,7 @@ where
     pub surface_version: u64,
     pub renderer: P::Renderer,
     pub redraw_at: Option<Instant>,
+    pub occluded: bool,
     preedit: Option<Preedit<P::Renderer>>,
     ime_state: Option<(Rectangle, input_method::Purpose)>,
 }
@@ -198,14 +200,24 @@ where
         self.state.logical_size()
     }
 
+    pub fn drawable(&self) -> bool {
+        let size = self.state.physical_size();
+        !self.occluded && size.width != 0 && size.height != 0
+    }
+
     pub fn request_redraw(&mut self, redraw_request: RedrawRequest) {
+        if !self.drawable() {
+            return;
+        }
         match redraw_request {
             RedrawRequest::NextFrame => {
                 self.raw.request_redraw();
                 self.redraw_at = None;
             }
             RedrawRequest::At(at) => {
-                self.redraw_at = Some(at);
+                // Input passes can add an earlier deadline, but cannot
+                // postpone an outstanding request from another widget.
+                self.redraw_at = Some(self.redraw_at.map_or(at, |old| old.min(at)));
             }
             RedrawRequest::Wait => {}
         }

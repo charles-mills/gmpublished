@@ -106,6 +106,9 @@ pub struct App {
     environment: AppEnvironment,
     state: State,
     window_id: Option<window::Id>,
+    activity: WindowActivity,
+    quick_search_slot: Arc<tokio::sync::Mutex<()>>,
+    quick_search_task: Option<iced::task::Handle>,
     startup_phase: StartupPhase,
     library_warm_kicked: bool,
     audio_playback: Option<AudioPlayback>,
@@ -117,6 +120,18 @@ pub struct App {
     settings_save_queue: VecDeque<(crate::generation::Generation, settings::SettingsMutation)>,
     pending_settings_reset: Option<settings::ResetAction>,
     settings_reset_in_flight: bool,
+}
+
+#[derive(Debug)]
+struct WindowActivity {
+    focused: bool,
+    occluded: bool,
+}
+
+impl WindowActivity {
+    fn active(&self) -> bool {
+        self.focused && !self.occluded
+    }
 }
 
 #[derive(Debug)]
@@ -148,6 +163,7 @@ impl StartupPhase {
 
 impl Drop for App {
     fn drop(&mut self) {
+        crate::media::residency::log_snapshot();
         let cancelled = self.environment.ctx.shutdown();
         if cancelled > 0 {
             log::info!("cancelled {cancelled} in-flight transaction(s) on quit");
@@ -418,10 +434,6 @@ impl State {
                 .prepare_publish
                 .browser_select_hover_needs_ticks()
             || self.features.downloader.needs_progress_ticks()
-            || self.features.prerequisites.animating(
-                self.features.shell.route(),
-                self.features.steam_session.status(),
-            )
     }
 }
 
@@ -543,7 +555,7 @@ pub enum RootMessage {
     SystemThemeObserved(Mode),
     DragRegionPressed,
     DragRegionDoubleClicked,
-    TaskEvent(TaskEvent),
+    TaskEvents(Vec<TaskEvent>),
     BackendEvent(BackendRuntimeEvent),
     AppDataSnapshotApplied(Result<Box<settings::SettingsSnapshot>, RunBlockingError>),
     LibraryWatch(library_watch::Message),
@@ -578,7 +590,7 @@ pub enum GlobalShortcut {
 fn sync_search_installed_addons(ctx: &BackendContext, snapshot: Option<&LibrarySnapshot>) {
     ctx.sync_installed_addon_search(
         snapshot.map_or_else(Vec::new, search_items_from_library),
-        snapshot.map_or_else(Vec::new, search_file_items_from_library),
+        snapshot.map_or_else(Vec::new, file_segments_from_library),
     );
 }
 
@@ -621,32 +633,23 @@ fn search_items_from_library(snapshot: &LibrarySnapshot) -> Vec<gmpublished_back
         .collect()
 }
 
-fn search_file_items_from_library(
+fn file_segments_from_library(
     snapshot: &LibrarySnapshot,
-) -> Vec<gmpublished_backend::SearchItem> {
-    let entry_count = snapshot
+) -> Vec<gmpublished_backend::FileSearchSegment> {
+    snapshot
         .addons
         .iter()
-        .map(|addon| addon.meta.entries.len())
-        .sum();
-    let mut items = Vec::with_capacity(entry_count);
-    for addon in snapshot.addons.iter() {
-        let shared = gmpublished_backend::FileSearchAddon::new(
-            addon.canonical_path.clone(),
-            addon.display_title(),
-            addon.workshop_id.map(Into::into),
-        );
-        items.extend(addon.meta.entries.iter().map(move |entry| {
-            gmpublished_backend::SearchItem::new_installed_addon_file(
-                shared.clone(),
-                entry.path.clone(),
-                entry.size,
-                entry.crc32,
-                addon.modified_epoch_seconds,
-            )
-        }));
-    }
-    items
+        .filter(|addon| !addon.meta.entries.is_empty())
+        .map(|addon| gmpublished_backend::FileSearchSegment {
+            addon: gmpublished_backend::FileSearchAddon::new(
+                addon.canonical_path.clone(),
+                addon.display_title(),
+                addon.workshop_id.map(Into::into),
+            ),
+            entries: Arc::clone(&addon.meta.entries),
+            timestamp: addon.modified_epoch_seconds,
+        })
+        .collect()
 }
 
 macro_rules! feature_dispatch {
@@ -707,6 +710,12 @@ impl App {
             },
             state,
             window_id: None,
+            activity: WindowActivity {
+                focused: true,
+                occluded: false,
+            },
+            quick_search_slot: Arc::default(),
+            quick_search_task: None,
             startup_phase,
             library_warm_kicked: false,
             audio_playback: None,
@@ -873,13 +882,13 @@ impl App {
             }
             RootMessage::DragRegionPressed => self.window_drag_task(),
             RootMessage::DragRegionDoubleClicked => self.window_toggle_maximize_task(),
-            RootMessage::TaskEvent(event) => {
+            RootMessage::TaskEvents(events) => {
                 let overlay = self.apply_tasks_overlay_message(
-                    tasks_overlay::Message::TaskEventsReceived(vec![event.clone()]),
+                    tasks_overlay::Message::TaskEventsReceived(events.clone()),
                     update,
                 );
                 let downloader = self.apply_downloader_message(
-                    downloader::Message::TaskEventsReceived(vec![event]),
+                    downloader::Message::TaskEventsReceived(events),
                     update,
                 );
                 Task::batch([overlay, downloader])
@@ -1002,7 +1011,6 @@ impl App {
             RootMessage::Noop => Task::none(),
             RootMessage::AnimationTick(now) => {
                 self.state.features.context_menu.tick(now);
-                self.state.features.prerequisites.tick(now);
                 self.state.features.shell.tick_motion(now);
                 let _changed = self.state.features.tasks_overlay.tick(now);
                 let palette_close_settled = self.state.features.search.tick_motion(now);
@@ -1063,6 +1071,9 @@ impl App {
         update: UpdateContext,
     ) -> Task<RootMessage> {
         let effects = search::update_at(&mut self.state.features.search, message, update.now);
+        if !self.state.features.search.has_quick_query() {
+            self.quick_search_task = None;
+        }
         self.batch_effects(effects, Self::run_search_effect)
     }
 
@@ -1390,9 +1401,11 @@ impl App {
             search::Effect::PaletteDismissed => self.search_thumbnail_demands(),
             search::Effect::FocusInputRequested => self.search_focus_input_task(),
             search::Effect::QuickSearchDebounceRequested(request) => {
-                self.search_quick_debounce_task(request)
+                self.replace_quick_task(self.search_quick_debounce_task(request))
             }
-            search::Effect::QuickSearchRequested(request) => self.search_quick_task(request),
+            search::Effect::QuickSearchRequested(request) => {
+                self.replace_quick_task(self.search_quick_task(request))
+            }
             search::Effect::FullSearchRequested => self.search_full_task(),
             search::Effect::MetadataRefreshRequested {
                 generation,
@@ -1830,13 +1843,9 @@ impl App {
             &self.state.features.prerequisites,
         );
         let panel = |blocker: &prerequisites::Blocker| {
-            prerequisites::view(
-                ctx,
-                route,
-                blocker,
-                self.state.features.prerequisites.spinner_elapsed(),
-                |action| RootMessage::Prerequisites(prerequisites::Message::Activated(action)),
-            )
+            prerequisites::view(ctx, route, blocker, |action| {
+                RootMessage::Prerequisites(prerequisites::Message::Activated(action))
+            })
         };
 
         match (route, blocker.as_ref()) {
@@ -1846,13 +1855,7 @@ impl App {
                 blocker
                     .filter(|_| self.state.features.downloader.queue_is_empty())
                     .map(|blocker| {
-                        prerequisites::view(
-                            ctx,
-                            route,
-                            blocker,
-                            self.state.features.prerequisites.spinner_elapsed(),
-                            downloader::Message::Prerequisite,
-                        )
+                        prerequisites::view(ctx, route, blocker, downloader::Message::Prerequisite)
                     }),
             )
             .map(RootMessage::Downloader),
@@ -1973,7 +1976,14 @@ impl App {
             .rerun_after
             .map_or_else(Task::none, |reason| self.request_library_refresh(reason));
         let warm_connect = self.warm_steam_connect_task();
-        Task::batch([installed, analyzer, rerun, warm_connect, warm_library])
+        Task::batch([
+            installed,
+            analyzer,
+            rerun,
+            warm_connect,
+            warm_library,
+            self.refresh_quick_query(),
+        ])
     }
 
     fn open_search_palette_task(&mut self) -> Task<RootMessage> {
@@ -2055,10 +2065,13 @@ impl App {
 
     pub(crate) fn subscription(&self) -> Subscription<RootMessage> {
         let mut streams = vec![
+            crate::media::residency::pressure()
+                .map(thumbnail_demand::Message::Pressure)
+                .map(RootMessage::ThumbnailDemand),
             self.environment
                 .ctx
                 .task_events()
-                .map(RootMessage::TaskEvent),
+                .map(RootMessage::TaskEvents),
         ];
         streams.push(
             self.environment
@@ -2075,7 +2088,7 @@ impl App {
                 .map(RootMessage::AnimationTick),
         );
         streams.push(
-            my_workshop::subscription(&self.state.features.my_workshop)
+            my_workshop::subscription(&self.state.features.my_workshop, !self.activity.occluded)
                 .map(RootMessage::MyWorkshop),
         );
         if self.startup_phase.started() {
@@ -2087,10 +2100,12 @@ impl App {
                 .map(RootMessage::LibraryWatch),
             );
         }
-        streams.push(
-            installed_addons::subscription(&self.state.features.installed_addons)
-                .map(RootMessage::InstalledAddons),
-        );
+        if !self.activity.occluded {
+            streams.push(
+                installed_addons::subscription(&self.state.features.installed_addons)
+                    .map(RootMessage::InstalledAddons),
+            );
+        }
         streams.push(
             prerequisites::subscription(
                 self.state.features.shell.route(),
@@ -2111,13 +2126,16 @@ impl App {
                 .map(RootMessage::PreviewGma),
         );
         streams.push(
-            file_preview::subscription(&self.state.features.file_preview)
+            file_preview::subscription(&self.state.features.file_preview, !self.activity.occluded)
                 .map(RootMessage::FilePreview),
         );
         if self.state.features.shell.route() == shell::Route::Models {
             streams.push(
-                file_preview::subscription(&self.state.features.model_preview)
-                    .map(RootMessage::ModelPreview),
+                file_preview::subscription(
+                    &self.state.features.model_preview,
+                    !self.activity.occluded,
+                )
+                .map(RootMessage::ModelPreview),
             );
         }
         streams.push(search::subscription(&self.state.features.search).map(RootMessage::Search));
@@ -2135,7 +2153,19 @@ impl App {
                     .map(RootMessage::ModalStack),
             );
         }
-        streams.push(window::events().map(|(id, event)| RootMessage::WindowEvent(id, event)));
+        if let Some(at) = self.state.features.tasks_overlay.next_expiry() {
+            streams.push(theme::motion::at(at).map(RootMessage::AnimationTick));
+        }
+        streams.push(event::listen_with(|event, _, id| match event {
+            Event::Window(
+                event @ (window::Event::Opened { .. }
+                | window::Event::Rescaled(_)
+                | window::Event::Occluded(_)
+                | window::Event::Focused
+                | window::Event::Unfocused),
+            ) => Some(RootMessage::WindowEvent(id, event)),
+            _ => None,
+        }));
         if !self.startup_phase.started() {
             // `window::events` filters redraws. Listen for one frame to avoid an idle frame loop.
             streams.push(event::listen_raw(first_frame_presented_event));

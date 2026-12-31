@@ -30,6 +30,9 @@ pub fn update_at(state: &mut State, message: Message, now: Instant) -> Vec<Effec
             let mut effects = vec![Effect::FocusInputRequested];
             let _palette_changed =
                 append_palette_transition_effect(&mut effects, palette_open_before, state);
+            if let Some(request) = state.resume_interrupted_quick_query() {
+                effects.push(Effect::QuickSearchDebounceRequested(request));
+            }
             append_full_search_effect_if_needed(&mut effects, state);
             effects
         }
@@ -42,6 +45,9 @@ pub fn update_at(state: &mut State, message: Message, now: Instant) -> Vec<Effec
             append_cancel_effect(&mut effects, outcome.cancel_task);
             if outcome.mode_changed && !palette_changed {
                 effects.push(Effect::ThumbnailDemandsChanged);
+            }
+            if let Some(request) = state.resume_interrupted_quick_query() {
+                effects.push(Effect::QuickSearchDebounceRequested(request));
             }
             append_full_search_effect_if_needed(&mut effects, state);
             effects

@@ -20,6 +20,7 @@ pub struct Solid {
 pub struct Layer {
     instances: Buffer<Solid>,
     instance_count: usize,
+    previous: Vec<u8>,
 }
 
 impl Layer {
@@ -34,6 +35,7 @@ impl Layer {
         Self {
             instances,
             instance_count: 0,
+            previous: Vec::new(),
         }
     }
 
@@ -44,6 +46,16 @@ impl Layer {
         belt: &mut wgpu::util::StagingBelt,
         instances: &[Solid],
     ) {
+        // Compare complete packed instances, including geometry, scale-derived
+        // bounds, clipping effects and colors. Large batches use the direct path.
+        let bytes = bytemuck::cast_slice::<Solid, u8>(instances);
+        if self.previous == bytes {
+            return;
+        }
+        self.previous.clear();
+        if bytes.len() <= 16 * 1024 {
+            self.previous.extend_from_slice(bytes);
+        }
         let _ = self.instances.resize(device, instances.len());
         let _ = self.instances.write(device, encoder, belt, 0, instances);
 

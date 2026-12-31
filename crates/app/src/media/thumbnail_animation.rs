@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use iced::widget::image;
 
@@ -29,102 +29,81 @@ impl PlayPolicy {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Playback {
-    frames: Vec<Frame>,
+    frames: Arc<[Frame]>,
     current_frame: usize,
-    elapsed_in_frame: Duration,
+    position: Duration,
 }
 
 impl Playback {
     pub(crate) fn from_frame_handles(
         frames: impl IntoIterator<Item = (image::Handle, Duration)>,
     ) -> Option<Self> {
-        let frames = frames
+        let mut end = Duration::ZERO;
+        let frames: Arc<[Frame]> = frames
             .into_iter()
-            .map(|(handle, delay)| Frame {
-                handle,
-                delay: delay.max(NON_ZERO_FRAME_DELAY),
+            .map(|(handle, delay)| {
+                end = end.saturating_add(delay.max(NON_ZERO_FRAME_DELAY));
+                Frame { handle, end }
             })
-            .collect::<Vec<_>>();
-        if frames.len() <= 1 {
-            return None;
-        }
-
-        Some(Self {
+            .collect();
+        (frames.len() > 1).then_some(Self {
             frames,
             current_frame: 0,
-            elapsed_in_frame: Duration::ZERO,
+            position: Duration::ZERO,
         })
     }
 
     pub(crate) fn from_ready(ready: &ReadyThumbnail) -> Option<Self> {
-        let animation = ready.animation()?;
-        if animation.frame_count() <= 1 {
-            return None;
-        }
+        Some(ready.animation()?.playback.clone())
+    }
 
-        let frames = animation
-            .frames()
-            .iter()
-            .map(|frame| Frame {
-                handle: frame.handle().clone(),
-                delay: frame.delay().max(NON_ZERO_FRAME_DELAY),
-            })
-            .collect::<Vec<_>>();
-        if frames.len() <= 1 {
-            return None;
-        }
-
-        Some(Self {
-            frames,
-            current_frame: 0,
-            elapsed_in_frame: Duration::ZERO,
-        })
+    pub(crate) fn frame_count(&self) -> usize {
+        self.frames.len()
     }
 
     #[cfg(test)]
     pub(crate) fn for_test() -> Self {
-        Self {
-            frames: vec![
-                Frame {
-                    handle: image::Handle::from_rgba(1, 1, vec![b'a', 0, 0, 255]),
-                    delay: Duration::from_millis(30),
-                },
-                Frame {
-                    handle: image::Handle::from_rgba(1, 1, vec![b'b', 0, 0, 255]),
-                    delay: Duration::from_millis(90),
-                },
-            ],
-            current_frame: 0,
-            elapsed_in_frame: Duration::ZERO,
-        }
+        Self::from_frame_handles([
+            (
+                image::Handle::from_rgba(1, 1, vec![b'a', 0, 0, 255]),
+                Duration::from_millis(30),
+            ),
+            (
+                image::Handle::from_rgba(1, 1, vec![b'b', 0, 0, 255]),
+                Duration::from_millis(90),
+            ),
+        ])
+        .unwrap()
     }
 
     pub(crate) fn current_handle(&self) -> &image::Handle {
         &self.frames[self.current_frame].handle
     }
 
-    pub(crate) fn advance(&mut self, elapsed: Duration) -> bool {
-        if self.frames.len() <= 1 {
-            return false;
-        }
+    pub(crate) fn remaining(&self) -> Duration {
+        self.frames[self.current_frame].end - self.position
+    }
 
-        self.elapsed_in_frame = self.elapsed_in_frame.saturating_add(elapsed);
-        let mut changed = false;
-        while self.elapsed_in_frame >= self.frames[self.current_frame].delay {
-            self.elapsed_in_frame = self
-                .elapsed_in_frame
-                .saturating_sub(self.frames[self.current_frame].delay);
-            self.current_frame = (self.current_frame + 1) % self.frames.len();
-            changed = true;
-        }
-        changed
+    pub(crate) fn advance(&mut self, elapsed: Duration) -> bool {
+        // Solve directly for the current frame, even after hours of suspension.
+        let cycle = self.frames[self.frames.len() - 1].end.as_nanos();
+        let phase = (self.position.as_nanos() + elapsed.as_nanos()) % cycle;
+        self.position = Duration::new(
+            (phase / 1_000_000_000) as u64,
+            (phase % 1_000_000_000) as u32,
+        );
+        let previous = self.current_frame;
+        self.current_frame = self
+            .frames
+            .partition_point(|frame| frame.end <= self.position);
+        self.current_frame != previous
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct Frame {
     handle: image::Handle,
-    delay: Duration,
+    end: Duration,
 }
 
 #[cfg(test)]
@@ -137,6 +116,18 @@ mod tests {
         assert!(PlayPolicy::OnHover.should_play(true, true, false));
         assert!(PlayPolicy::OnHover.should_play(true, false, true));
         assert!(!PlayPolicy::OnHover.should_play(false, true, true));
+    }
+
+    #[test]
+    fn cloned_players_share_frame_storage_but_keep_independent_clocks() {
+        let first = Playback::for_test();
+        let mut second = first.clone();
+        assert!(Arc::ptr_eq(&first.frames, &second.frames));
+        assert!(second.advance(Duration::from_secs(3600) + Duration::from_millis(35)));
+        assert_eq!(second.remaining(), Duration::from_millis(85));
+        assert_eq!(first.remaining(), Duration::from_millis(30));
+        assert!(second.advance(Duration::from_millis(85)));
+        assert_eq!(first, second);
     }
 
     #[test]
@@ -166,7 +157,7 @@ mod tests {
         ])
         .expect("two cached handles should produce playback");
 
-        assert_eq!(playback.frames[0].delay, NON_ZERO_FRAME_DELAY);
+        assert_eq!(playback.remaining(), NON_ZERO_FRAME_DELAY);
         assert_eq!(playback.frames.len(), 2);
     }
 }

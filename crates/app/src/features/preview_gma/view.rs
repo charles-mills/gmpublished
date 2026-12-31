@@ -71,7 +71,7 @@ pub fn view<'a>(
     };
 
     let body: Element<'a, Message> = if state.loading() {
-        container(spinner(&tokens, state.spinner_elapsed(), SPINNER_SIZE))
+        container(spinner(&tokens, SPINNER_SIZE))
             .center(Length::Fill)
             .into()
     } else if state.error().is_some() {
@@ -410,7 +410,7 @@ fn preview_image<'a>(
     let content: Element<'a, Message> = state.thumbnail_handle().map_or_else(
         || {
             if state.thumbnail_loading() {
-                container(spinner(tokens, state.spinner_elapsed(), SPINNER_SIZE))
+                container(spinner(tokens, SPINNER_SIZE))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .center(Length::Fill)
@@ -818,10 +818,11 @@ fn capture_archive_display_fixtures() {
         .build();
     let archive = crate::bridge::gma::PreviewArchive::from_gma(fixture).unwrap();
     let mut state = State::default();
-    let request = state.begin_open_at(
-        super::OpenTarget::new("radio.gma".into(), "rRadio · Workshop archive", None),
-        std::time::Instant::now(),
-    );
+    let request = state.begin_open(super::OpenTarget::new(
+        "radio.gma".into(),
+        "rRadio · Workshop archive",
+        None,
+    ));
     state.apply_archive_opened(
         request.request_id,
         Ok(super::LoadedArchive::from_archive(archive)),

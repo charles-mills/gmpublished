@@ -18,13 +18,16 @@ pub use state::State;
 pub use update::update;
 pub use view::{GRID_KEY, view};
 
-pub fn subscription(state: &State) -> Subscription<Message> {
+pub fn subscription(state: &State, visible: bool) -> Subscription<Message> {
     if !state.is_route_visible() {
         return Subscription::none();
     }
 
     let mut subscriptions =
         vec![time::every(model::STATS_REFRESH_INTERVAL).map(|_| Message::StatsRefreshTick)];
+    if !visible {
+        return Subscription::batch(subscriptions);
+    }
     if state.has_active_count_rolls() {
         subscriptions
             .push(time::every(model::COUNT_ROLL_TICK_INTERVAL).map(Message::CountRollTick));
@@ -32,9 +35,8 @@ pub fn subscription(state: &State) -> Subscription<Message> {
     if state.needs_card_motion_ticks() {
         subscriptions
             .push(crate::theme::motion::redraw_subscription(true).map(Message::AnimationTick));
-    } else if state.has_active_animations() {
-        subscriptions
-            .push(crate::theme::motion::gif_redraw_subscription().map(Message::AnimationTick));
+    } else {
+        subscriptions.push(state.playback_subscription().map(Message::AnimationTick));
     }
 
     Subscription::batch(subscriptions)

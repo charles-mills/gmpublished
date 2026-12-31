@@ -325,8 +325,10 @@ impl TaskEventStreamFactory {
         }
     }
 
-    pub(super) fn subscription(&self) -> Subscription<TaskEvent> {
-        Subscription::run_with(self.clone(), task_event_stream)
+    pub(super) fn subscription(&self) -> Subscription<Vec<TaskEvent>> {
+        Subscription::run_with(self.clone(), |factory| {
+            batch_progress(task_event_stream(factory))
+        })
     }
 
     /// Only tests take the receiver directly; production claims it in attach_stream_run.
@@ -363,6 +365,101 @@ pub(super) fn task_event_stream(
             output,
         );
     })
+}
+
+// Batch only numeric updates. Send lifecycle messages individually, after
+// flushing earlier progress, so start, result and cancellation effects remain
+// observable. Keep the deadline anchored to the first update of a burst.
+fn batch_progress(
+    input: impl iced::futures::Stream<Item = TaskEvent> + Send + 'static,
+) -> impl iced::futures::Stream<Item = Vec<TaskEvent>> {
+    use iced::futures::{StreamExt, stream};
+    fn numeric(event: &TaskEvent) -> bool {
+        matches!(
+            event.1.as_update(),
+            TaskUpdate::Progress(_)
+                | TaskUpdate::ProgressIncr(_)
+                | TaskUpdate::ProgressReset
+                | TaskUpdate::Total(_)
+        )
+    }
+    stream::unfold(
+        (input.fuse().boxed(), None),
+        |(mut input, pending)| async move {
+            let first = match pending {
+                Some(event) => event,
+                None => input.next().await?,
+            };
+            let mut batch = vec![first];
+            let mut pending = None;
+            if numeric(&batch[0]) {
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(33);
+                while batch.len() < 512 && tokio::time::Instant::now() < deadline {
+                    let Ok(Some(event)) = tokio::time::timeout_at(deadline, input.next()).await
+                    else {
+                        break;
+                    };
+                    if !numeric(&event) {
+                        pending = Some(event);
+                        break;
+                    }
+                    batch.push(event);
+                }
+            }
+            Some((batch, (input, pending)))
+        },
+    )
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    use iced::futures::{StreamExt, stream};
+
+    #[test]
+    fn progress_preserves_order_and_flushes_before_lifecycle_events() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let updates = [
+                    TaskUpdate::Progress(0.4),
+                    TaskUpdate::ProgressReset,
+                    TaskUpdate::ProgressIncr(0.2),
+                    TaskUpdate::Finished,
+                    TaskUpdate::Abandoned,
+                ];
+                let events: Vec<TaskEvent> = updates
+                    .into_iter()
+                    .map(|u| (TaskId::from_raw(9), u.into()))
+                    .collect();
+                let batches = batch_progress(stream::iter(events.clone()))
+                    .collect::<Vec<_>>()
+                    .await;
+                assert_eq!(batches.iter().map(Vec::len).collect::<Vec<_>>(), [3, 1, 1]);
+                assert_eq!(batches.into_iter().flatten().collect::<Vec<_>>(), events);
+            });
+    }
+
+    #[test]
+    fn progress_flushes_even_without_another_event() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let event = (TaskId::from_raw(9), TaskUpdate::Progress(0.4).into());
+                let input = stream::iter([event.clone()]).chain(stream::pending());
+                let mut batches = std::pin::pin!(batch_progress(input));
+                assert_eq!(
+                    tokio::time::timeout(std::time::Duration::from_secs(1), batches.next())
+                        .await
+                        .unwrap(),
+                    Some(vec![event])
+                );
+            });
+    }
 }
 
 /// Replaceable Iced sender for a process-lifetime forwarder. Iced may rebuild

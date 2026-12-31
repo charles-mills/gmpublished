@@ -21,7 +21,7 @@ pub type ThumbnailDecodeResult<T> = Result<T, ThumbnailDecodeError>;
 /// Straight RGBA bytes, safe to send between workers and the UI. Create Iced handles on delivery.
 #[derive(Clone)]
 pub struct Thumbnail {
-    rgba: Arc<[u8]>,
+    rgba: bytes::Bytes,
     metadata: ThumbnailMetadata,
     animation: Option<LazyGifPreview>,
     /// ThumbHash of this thumbnail, when one has been computed (fresh decode) or
@@ -30,14 +30,10 @@ pub struct Thumbnail {
 }
 
 impl Thumbnail {
-    pub fn new(
-        rgba: impl Into<Arc<[u8]>>,
-        metadata: ThumbnailMetadata,
-    ) -> ThumbnailDecodeResult<Self> {
-        let rgba = rgba.into();
+    pub fn new(rgba: Vec<u8>, metadata: ThumbnailMetadata) -> ThumbnailDecodeResult<Self> {
         validate_rgba_len(metadata.width, metadata.height, rgba.len())?;
         Ok(Self {
-            rgba,
+            rgba: crate::media::residency::PIXELS.pixels(rgba),
             metadata,
             animation: None,
             thumbhash: None,
@@ -50,7 +46,7 @@ impl Thumbnail {
         let frame = preview.first_frame();
         let (width, height) = (frame.width(), frame.height());
         Self {
-            rgba: Arc::<[u8]>::from(frame.rgba_bytes()),
+            rgba: frame.pixels(),
             metadata: ThumbnailMetadata {
                 width,
                 height,
@@ -69,8 +65,8 @@ impl Thumbnail {
     }
 
     #[must_use]
-    pub fn rgba_arc(&self) -> Arc<[u8]> {
-        Arc::clone(&self.rgba)
+    pub fn pixels(&self) -> bytes::Bytes {
+        self.rgba.clone()
     }
 
     #[must_use]
@@ -347,22 +343,12 @@ fn decode_gif_thumbnail(bytes: &[u8], max_edge: u32) -> ThumbnailDecodeResult<Th
 }
 
 fn thumbnail_from_gif_preview(preview: LazyGifPreview, max_edge: u32) -> Thumbnail {
-    if preview.frame_count() > 1 {
-        return Thumbnail::from_gif_preview(preview, max_edge);
+    let animated = preview.frame_count() > 1;
+    let mut thumbnail = Thumbnail::from_gif_preview(preview, max_edge);
+    if !animated {
+        thumbnail.make_static();
     }
-
-    let frame = preview.first_frame();
-    Thumbnail::new(
-        Arc::<[u8]>::from(frame.rgba_bytes()),
-        ThumbnailMetadata {
-            width: frame.width(),
-            height: frame.height(),
-            source_width: frame.width(),
-            source_height: frame.height(),
-            max_edge,
-        },
-    )
-    .expect("validated GIF preview frame must have a valid RGBA length")
+    thumbnail
 }
 
 fn fit_inside(

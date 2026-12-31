@@ -812,8 +812,7 @@ async fn run_instance<P>(
                         let physical_size = window.state.physical_size();
                         let mut logical_size = window.state.logical_size();
 
-                        if physical_size.width == 0 || physical_size.height == 0
-                        {
+                        if !window.drawable() {
                             continue;
                         }
 
@@ -995,6 +994,10 @@ async fn run_instance<P>(
                             ..
                         } = state
                         {
+                            // A complete redraw visits the current widget tree.
+                            // Replace the previous schedule, including on Wait
+                            // when the last animated widget has disappeared.
+                            window.redraw_at = None;
                             window.request_redraw(redraw_request);
                             window.request_input_method(input_method);
                             window.update_mouse(mouse_interaction);
@@ -1159,11 +1162,30 @@ async fn run_instance<P>(
                                 &mut system_theme,
                             );
                         } else {
+                            let was_drawable = window.drawable();
+                            if let winit::event::WindowEvent::Occluded(hidden) =
+                                &window_event
+                            {
+                                window.occluded = *hidden;
+                            }
                             window.state.update(
                                 &program,
                                 &window.raw,
                                 &window_event,
                             );
+                            let drawable = window.drawable();
+                            if drawable != was_drawable {
+                                window.redraw_at = None;
+                                events.push((
+                                    id,
+                                    core::Event::Window(
+                                        window::Event::Occluded(!drawable),
+                                    ),
+                                ));
+                                if drawable {
+                                    window.raw.request_redraw();
+                                }
+                            }
 
                             if let Some(event) = conversion::window_event(
                                 window_event,
@@ -1305,7 +1327,9 @@ async fn run_instance<P>(
                             }
 
                             for (_id, window) in window_manager.iter_mut() {
-                                window.raw.request_redraw();
+                                if window.drawable() {
+                                    window.raw.request_redraw();
+                                }
                             }
                         }
 

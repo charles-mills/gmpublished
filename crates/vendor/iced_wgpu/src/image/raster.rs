@@ -54,21 +54,18 @@ impl Memory {
 pub struct Cache {
     map: FxHashMap<image::Id, Memory>,
     hits: FxHashSet<image::Id>,
-    should_trim: bool,
 }
 
 impl Cache {
     pub fn get_mut(&mut self, handle: &image::Handle) -> Option<&mut Memory> {
+        let memory = self.map.get_mut(&handle.id())?;
         let _ = self.hits.insert(handle.id());
-
-        self.map.get_mut(&handle.id())
+        Some(memory)
     }
 
     pub fn insert(&mut self, handle: &image::Handle, memory: Memory) {
         let _ = self.map.insert(handle.id(), memory);
         let _ = self.hits.insert(handle.id());
-
-        self.should_trim = true;
     }
 
     pub fn contains(&self, handle: &image::Handle) -> bool {
@@ -76,8 +73,10 @@ impl Cache {
     }
 
     pub fn trim(&mut self, atlas: &mut Atlas, on_drop: impl Fn(Arc<wgpu::BindGroup>)) {
-        // Only trim if new entries have landed in the `Cache`
-        if !self.should_trim {
+        // Closing a preview can remove the last reference without inserting
+        // anything. Hits contain only resident IDs and belong to one frame.
+        if self.map.len() == self.hits.len() {
+            self.hits.clear();
             return;
         }
 
@@ -114,6 +113,5 @@ impl Cache {
         });
 
         self.hits.clear();
-        self.should_trim = false;
     }
 }

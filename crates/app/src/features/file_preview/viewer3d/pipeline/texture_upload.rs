@@ -251,6 +251,7 @@ pub(super) struct UploadStats {
 
 #[derive(Debug)]
 struct StagingPermit {
+    _staging: crate::media::residency::Lease,
     ledger: Arc<Ledger>,
     bytes: u64,
 }
@@ -259,6 +260,7 @@ impl StagingPermit {
         let current = ledger.staging.fetch_add(bytes, Ordering::AcqRel) + bytes;
         ledger.peak_staging.fetch_max(current, Ordering::Relaxed);
         Self {
+            _staging: crate::media::residency::STAGING.acquire(bytes),
             ledger: Arc::clone(ledger),
             bytes,
         }
@@ -271,6 +273,7 @@ impl Drop for StagingPermit {
 }
 #[derive(Debug)]
 struct ImagePermit {
+    payload: Option<crate::media::residency::Lease>,
     ledger: Arc<Ledger>,
     bytes: u64,
     queue: wgpu::Queue,
@@ -285,7 +288,9 @@ impl Drop for ImagePermit {
         if sampled {
             ledger.retirements.begin();
         }
+        let payload = self.payload.take();
         self.completion.on_done(&self.queue, move || {
+            drop(payload);
             ledger.owned_images.fetch_sub(1, Ordering::AcqRel);
             ledger.owned_texel_bytes.fetch_sub(bytes, Ordering::AcqRel);
             if sampled {
@@ -746,6 +751,7 @@ impl TextureUploader {
             .owned_texel_bytes
             .fetch_add(bytes, Ordering::AcqRel);
         let permit = Arc::new(ImagePermit {
+            payload: Some(crate::media::residency::MODEL_IMAGES.acquire(bytes)),
             ledger: Arc::clone(&self.ledger),
             bytes,
             queue: self.queue.clone(),

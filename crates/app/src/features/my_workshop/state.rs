@@ -167,8 +167,18 @@ impl State {
     }
 
     pub(crate) fn release_offscreen_thumbnails(&mut self) -> bool {
-        self.pane
-            .release_offscreen_thumbnails(&mut self.rows, self.route_visible)
+        let released = self
+            .pane
+            .release_offscreen_thumbnails(&mut self.rows, self.route_visible);
+        self.pane.reset_idle_clock(&self.rows);
+        released
+    }
+
+    pub(super) fn playback_subscription(&self) -> iced::Subscription<Instant> {
+        if !self.route_visible {
+            return iced::Subscription::none();
+        }
+        self.pane.playback_subscription(&self.rows)
     }
 
     pub(crate) fn has_active_animations(&self) -> bool {

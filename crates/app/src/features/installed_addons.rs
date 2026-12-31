@@ -19,10 +19,8 @@ pub use view::{GRID_KEY, view};
 pub fn subscription(state: &State) -> Subscription<Message> {
     if state.needs_card_motion_ticks() {
         crate::theme::motion::redraw_subscription(true).map(Message::AnimationTick)
-    } else if state.has_active_animations() {
-        crate::theme::motion::gif_redraw_subscription().map(Message::AnimationTick)
     } else {
-        Subscription::none()
+        state.playback_subscription().map(Message::AnimationTick)
     }
 }
 

@@ -1,6 +1,5 @@
 use std::{fmt, sync::Arc};
 
-use bytes::Bytes;
 use iced::widget::image;
 use quick_cache::Weighter;
 
@@ -8,8 +7,8 @@ use crate::{
     bridge::tasks::{RunBlockingError, ScheduleError},
     generation::Generation,
     media::thumbnail_worker::{
-        PreparedAnimation, PreparedAnimationFrame, PreparedThumbnail, ThumbnailError, ThumbnailKey,
-        ThumbnailMetadata, ThumbnailWorkerOutcome,
+        PreparedAnimation, PreparedThumbnail, ThumbnailError, ThumbnailKey, ThumbnailMetadata,
+        ThumbnailWorkerOutcome,
     },
 };
 
@@ -25,6 +24,7 @@ pub enum ThumbnailDeliveryError {
 
 #[derive(Clone, Debug)]
 pub enum Message {
+    Pressure(bool),
     WorkerFinished {
         key: ThumbnailKey,
         job_id: JobId,
@@ -122,52 +122,13 @@ impl fmt::Debug for ReadyThumbnail {
 
 #[derive(Clone)]
 pub struct ReadyAnimation {
-    frames: Arc<[ReadyAnimationFrame]>,
+    pub(crate) playback: crate::media::thumbnail_animation::Playback,
     byte_len: usize,
 }
 
 impl ReadyAnimation {
-    pub fn frames(&self) -> &[ReadyAnimationFrame] {
-        &self.frames
-    }
-
     pub fn frame_count(&self) -> usize {
-        self.frames.len()
-    }
-}
-
-impl fmt::Debug for ReadyAnimation {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ReadyAnimation")
-            .field("frame_count", &self.frames.len())
-            .field("byte_len", &self.byte_len)
-            .finish()
-    }
-}
-
-#[derive(Clone)]
-pub struct ReadyAnimationFrame {
-    handle: image::Handle,
-    delay: std::time::Duration,
-}
-
-impl ReadyAnimationFrame {
-    pub fn handle(&self) -> &image::Handle {
-        &self.handle
-    }
-
-    pub const fn delay(&self) -> std::time::Duration {
-        self.delay
-    }
-}
-
-impl fmt::Debug for ReadyAnimationFrame {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ReadyAnimationFrame")
-            .field("delay", &self.delay)
-            .finish_non_exhaustive()
+        self.playback.frame_count()
     }
 }
 
@@ -249,12 +210,12 @@ impl Weighter<ThumbnailKey, ReadyThumbnail> for ReadyThumbnailWeighter {
 pub(super) fn ready_thumbnail(key: ThumbnailKey, thumbnail: &PreparedThumbnail) -> ReadyThumbnail {
     let metadata = thumbnail.thumbnail().metadata().clone();
     let rgba_len = thumbnail.thumbnail().rgba_bytes().len();
-    let animation = thumbnail.animation().map(ready_animation);
+    let animation = thumbnail.animation().and_then(ready_animation);
     let byte_len = rgba_len + animation.as_ref().map_or(0, |animation| animation.byte_len);
     let handle = image::Handle::from_rgba(
         metadata.width,
         metadata.height,
-        Bytes::from_owner(thumbnail.thumbnail().rgba_arc()),
+        thumbnail.thumbnail().pixels(),
     );
     ReadyThumbnail {
         deferred: key.mode() == crate::media::thumbnail_worker::ThumbnailMode::Poster
@@ -268,25 +229,17 @@ pub(super) fn ready_thumbnail(key: ThumbnailKey, thumbnail: &PreparedThumbnail) 
     }
 }
 
-fn ready_animation(animation: &PreparedAnimation) -> ReadyAnimation {
+fn ready_animation(animation: &PreparedAnimation) -> Option<ReadyAnimation> {
     let mut byte_len = 0_usize;
-    let frames = animation
-        .frames()
-        .iter()
-        .map(|frame| {
-            byte_len = byte_len.saturating_add(frame.rgba_bytes().len());
-            ready_animation_frame(frame)
-        })
-        .collect();
-
-    ReadyAnimation { frames, byte_len }
-}
-
-fn ready_animation_frame(frame: &PreparedAnimationFrame) -> ReadyAnimationFrame {
-    ReadyAnimationFrame {
-        handle: image::Handle::from_rgba(frame.width(), frame.height(), frame.pixels()),
-        delay: frame.delay(),
-    }
+    let handles = animation.frames().iter().map(|frame| {
+        byte_len = byte_len.saturating_add(frame.rgba_bytes().len());
+        (
+            image::Handle::from_rgba(frame.width(), frame.height(), frame.pixels()),
+            frame.delay(),
+        )
+    });
+    let playback = crate::media::thumbnail_animation::Playback::from_frame_handles(handles)?;
+    Some(ReadyAnimation { playback, byte_len })
 }
 
 pub(super) fn worker_result_message(
@@ -348,8 +301,12 @@ mod tests {
             .expect("animated GIF should prepare ready frames");
 
         assert_eq!(animation.frame_count(), 2);
-        assert!(animation.frames().iter().all(|frame| {
-            frame.delay() > std::time::Duration::ZERO && frame.handle().id() != ready.handle().id()
-        }));
+        let mut player = animation.playback.clone();
+        for _ in 0..animation.frame_count() {
+            assert!(player.remaining() > std::time::Duration::ZERO);
+            assert_ne!(player.current_handle().id(), ready.handle().id());
+            assert!(player.advance(player.remaining()));
+        }
+        assert_eq!(player, animation.playback);
     }
 }

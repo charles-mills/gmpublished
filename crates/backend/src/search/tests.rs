@@ -194,34 +194,37 @@ fn sync_installed_addons_removed_addon_stops_matching() {
 #[test]
 fn sync_installed_addon_files_searches_file_scope_only() {
     let search = Search::new(test_cpu());
-    search.sync_installed_addons(vec![SearchItem::new_installed_addon(
+    let addons = vec![SearchItem::new_installed_addon(
         PathBuf::from("/tmp/riverden.gma"),
         Some(66),
         "Riverden Addon".to_owned(),
         vec!["roleplay".to_owned()],
         6_u64,
-    )]);
+    )];
     let riverden = FileSearchAddon::new(
         PathBuf::from("/tmp/riverden.gma"),
         "Riverden Addon".to_owned(),
         Some(workshop_id(66)),
     );
-    search.sync_installed_addon_files(vec![
-        SearchItem::new_installed_addon_file(
-            riverden.clone(),
-            "maps/rp_riverden_v1a.bsp".to_owned(),
-            123,
-            456,
-            6_u64,
-        ),
-        SearchItem::new_installed_addon_file(
-            riverden,
-            "maps/gm_flatgrass.bsp".to_owned(),
-            123,
-            789,
-            6_u64,
-        ),
-    ]);
+    search.sync_installed(
+        addons,
+        vec![FileSearchSegment {
+            addon: riverden,
+            timestamp: 6,
+            entries: Arc::from([
+                FileSearchEntry {
+                    path: "maps/rp_riverden_v1a.bsp".into(),
+                    size: 123,
+                    crc32: 456,
+                },
+                FileSearchEntry {
+                    path: "maps/gm_flatgrass.bsp".into(),
+                    size: 123,
+                    crc32: 789,
+                },
+            ]),
+        }],
+    );
 
     assert!(
         search
@@ -308,7 +311,7 @@ fn search_quick_matches_terms_when_label_does_not_match() {
     let search = Search::new(test_cpu());
     search.add_bulk(&[search_fixture(501, "Completely Different", ["needle"], 1)]);
 
-    let result = search.quick_scored("needle", SearchScope::Addons);
+    let result = search.quick_search_with_scope("needle", SearchScope::Addons);
 
     assert_eq!(result.hits.len(), 1);
     assert_eq!(result.hits[0].item.label(), "Completely Different");
@@ -324,7 +327,7 @@ fn search_quick_multi_word_query_requires_all_atoms() {
         search_fixture(512, "Model Dump", Vec::<String>::new(), 3),
     ]);
 
-    let result = search.quick_scored("wire model", SearchScope::Addons);
+    let result = search.quick_search_with_scope("wire model", SearchScope::Addons);
 
     assert_eq!(result.hits.len(), 1);
     assert_eq!(result.hits[0].item.label(), "Wire Model Pack");
@@ -361,7 +364,7 @@ fn search_quick_caps_results_reports_has_more_and_orders_by_score() {
     expected.sort_by(quick_hit_order);
     expected.truncate(MAX_QUICK_RESULTS);
 
-    let result = search.quick_scored("needle", SearchScope::Addons);
+    let result = search.quick_search_with_scope("needle", SearchScope::Addons);
 
     assert_eq!(result.hits, expected);
     assert!(result.has_more);
@@ -369,7 +372,9 @@ fn search_quick_caps_results_reports_has_more_and_orders_by_score() {
     // Scheduling order must not affect results.
     for _ in 0..20 {
         assert_eq!(
-            search.quick_scored("needle", SearchScope::Addons).hits,
+            search
+                .quick_search_with_scope("needle", SearchScope::Addons)
+                .hits,
             expected
         );
     }
@@ -664,5 +669,147 @@ fn workshop_search_keeps_tags_separate_from_owner_search_terms() {
     assert!(indexed.terms().contains(&"76561198000000001".to_owned()));
     assert!(
         matches!(&indexed.source, SearchItemSource::MyWorkshop { id, tags } if *id == workshop_id(42) && tags == &item.tags)
+    );
+}
+
+fn file_segment(title: &str, timestamp: u64, count: usize) -> FileSearchSegment {
+    FileSearchSegment {
+        addon: FileSearchAddon::new(
+            PathBuf::from(format!("/{title}.gma")),
+            title.to_owned(),
+            Some(workshop_id(4321)),
+        ),
+        timestamp,
+        entries: (0..count)
+            .map(|i| FileSearchEntry {
+                path: format!("máp/{:05}/世界.bsp", i / 2),
+                size: i as u64,
+                crc32: i as u32,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn borrowed_file_results_match_owned_reference_for_both_limits() {
+    let segments = vec![
+        file_segment("Forest", 55, FULL_SEARCH_MAX_HITS + 3),
+        file_segment("River", 60, 5),
+    ];
+    let search = Search::new(test_cpu());
+    search.sync_installed(vec![], segments.clone());
+    for query in ["世界", "forest", "'4321", "map", "'00001/", "nothing here"] {
+        let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+        let mut expected = Vec::new();
+        for segment in &segments {
+            for e in segment.entries.iter() {
+                let item = SearchItem::new_installed_addon_file(
+                    segment.addon.clone(),
+                    e.path.clone(),
+                    e.size,
+                    e.crc32,
+                    segment.timestamp,
+                );
+                if let Some(score) = best_search_item_score(&pattern, &item) {
+                    expected.push(QuickSearchHit {
+                        score,
+                        item: Arc::new(item),
+                    });
+                }
+            }
+        }
+        expected.sort_by(quick_hit_order);
+        let quick = search.quick_search_with_scope(query, SearchScope::Files);
+        assert_eq!(quick.has_more, expected.len() > MAX_QUICK_RESULTS);
+        assert_eq!(
+            quick.hits,
+            expected[..expected.len().min(MAX_QUICK_RESULTS)]
+        );
+        let collector = crate::events::BackendEventCollector::default();
+        let transactions = crate::transactions::Transactions::new(Arc::new(collector.clone()));
+        search.full_scored(query, SearchScope::Files, &transactions.begin());
+        let mut found = Vec::new();
+        let mut last = 0;
+        let mut finished = false;
+        for event in collector.drain() {
+            match event {
+                BackendEvent::Transaction(TransactionEvent::Progress { progress, .. }) => {
+                    assert!(progress >= last);
+                    last = progress;
+                }
+                BackendEvent::Transaction(TransactionEvent::Data {
+                    payload: TransactionPayload::SearchHits(hits),
+                    ..
+                }) => found.extend(hits),
+                BackendEvent::Transaction(TransactionEvent::Finished { .. }) => finished = true,
+                _ => {}
+            }
+        }
+        assert!(finished);
+        expected.truncate(FULL_SEARCH_MAX_HITS);
+        assert_eq!(found.len(), expected.len());
+        for (actual, reference) in found.iter().zip(expected.iter()) {
+            assert_eq!(actual, reference);
+        }
+    }
+}
+
+#[test]
+fn cancelled_file_search_emits_no_results_or_finish() {
+    let search = Search::new(test_cpu());
+    search.sync_installed(vec![], vec![file_segment("Forest", 55, 1030)]);
+    let collector = crate::events::BackendEventCollector::default();
+    let transactions = crate::transactions::Transactions::new(Arc::new(collector.clone()));
+    let tx = transactions.begin();
+    tx.cancel();
+    collector.drain();
+    search.full_scored("Forest", SearchScope::Files, &tx);
+    assert!(collector.drain().is_empty());
+}
+
+#[test]
+fn refresh_replaces_whole_file_snapshots_while_readers_run() {
+    let search = Search::new(test_cpu());
+    let old = file_segment("Old", 1, 4097);
+    let weak = Arc::downgrade(&old.entries);
+    search.sync_installed(vec![], vec![old]);
+    let reader = search.index.read().files.clone();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..10 {
+                let result = search.quick_search_with_scope("bsp", SearchScope::Files);
+                assert_eq!(result.hits.len(), MAX_QUICK_RESULTS);
+                assert!(
+                    result
+                        .hits
+                        .iter()
+                        .all(|h| h.item.timestamp == result.hits[0].item.timestamp)
+                );
+            }
+        });
+        for timestamp in 2..=15 {
+            search.sync_installed(vec![], vec![file_segment("New", timestamp, 2049)]);
+        }
+    });
+    assert_eq!(reader[0].timestamp, 1);
+    assert!(weak.upgrade().is_some());
+    drop(reader);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn superseded_quick_query_stops_between_chunks_without_partial_hits() {
+    let search = Search::new(test_cpu());
+    search.sync_installed(vec![], vec![file_segment("Forest", 1, 30_000)]);
+    let checks = AtomicU32::new(0);
+    let result = search.quick_search_cancellable("bsp", SearchScope::Files, || {
+        checks.fetch_add(1, AtomicOrdering::Relaxed) >= 4
+    });
+    assert!(result.is_none());
+    assert!(checks.load(AtomicOrdering::Relaxed) < 15);
+    assert!(
+        search
+            .quick_search_with_scope("bsp", SearchScope::Files)
+            .has_more
     );
 }

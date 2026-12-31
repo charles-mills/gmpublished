@@ -22,6 +22,9 @@ use nucleo_matcher::{
 use crate::transactions::TransactionId;
 use crate::{GmaFile, Transaction, WorkshopItem, transactions::TransactionPayload};
 
+mod files;
+pub use files::{FileSearchEntry, FileSearchSegment};
+
 const MAX_QUICK_RESULTS: usize = 10;
 
 /// Hard cap on full-search hits delivered to the UI. Broad file-scope queries
@@ -430,7 +433,8 @@ impl Searchable for std::sync::Arc<crate::Addon> {
 
 #[derive(Default)]
 struct SearchIndex {
-    items: Vec<Arc<SearchItem>>,
+    items: Arc<Vec<Arc<SearchItem>>>,
+    files: Arc<[FileSearchSegment]>,
     installed_addons: BTreeMap<WorkshopId, Arc<SearchItem>>,
 }
 
@@ -443,9 +447,9 @@ impl SearchIndex {
             .filter(|item| identities.insert(source_order_key(&item.source)))
             .cloned()
             .collect::<Vec<_>>();
-        self.items
+        Arc::make_mut(&mut self.items)
             .retain(|item| !identities.contains(&source_order_key(&item.source)));
-        self.items.extend(replacements);
+        Arc::make_mut(&mut self.items).extend(replacements);
         self.rebuild_installed_lookup();
     }
 
@@ -490,34 +494,60 @@ impl Search {
         self.index.write().upsert(&additions);
     }
 
-    pub fn sync_installed_addons(&self, items: Vec<SearchItem>) {
-        let mut index = self.index.write();
-        index
-            .items
-            .retain(|item| !matches!(item.source, SearchItemSource::InstalledAddons(_, _)));
-        index.upsert(&items.into_iter().map(Arc::new).collect::<Vec<_>>());
+    #[cfg(test)]
+    fn sync_installed_addons(&self, items: Vec<SearchItem>) {
+        self.sync_installed(items, Vec::new());
     }
 
-    pub fn sync_installed_addon_files(&self, items: Vec<SearchItem>) {
-        let mut index = self.index.write();
-        index
-            .items
-            .retain(|item| !matches!(item.source, SearchItemSource::InstalledAddonFile { .. }));
-        index.items.extend(items.into_iter().map(Arc::new));
+    pub fn sync_installed(&self, items: Vec<SearchItem>, files: Vec<FileSearchSegment>) {
+        let additions = items.into_iter().map(Arc::new).collect::<Vec<_>>();
+        let files = Arc::from(files);
+        let old = {
+            let mut index = self.index.write();
+            Arc::make_mut(&mut index.items)
+                .retain(|item| !matches!(item.source, SearchItemSource::InstalledAddons(_, _)));
+            index.upsert(&additions);
+            std::mem::replace(&mut index.files, files)
+        };
+        drop(old);
     }
 
     pub fn quick_search_with_scope(&self, query: &str, scope: SearchScope) -> QuickSearchResult {
-        self.cpu.install(|| self.quick_scored(query, scope))
+        self.quick_search_cancellable(query, scope, || false)
+            .expect("unconditional query")
     }
 
-    fn quick_scored(&self, query: &str, scope: SearchScope) -> QuickSearchResult {
+    pub fn quick_search_cancellable(
+        &self,
+        query: &str,
+        scope: SearchScope,
+        cancelled: impl Fn() -> bool + Sync,
+    ) -> Option<QuickSearchResult> {
+        if cancelled() {
+            return None;
+        }
+        self.cpu
+            .install(|| self.quick_scored_until(query, scope, &cancelled))
+    }
+
+    fn quick_scored_until(
+        &self,
+        query: &str,
+        scope: SearchScope,
+        cancelled: &(impl Fn() -> bool + Sync),
+    ) -> Option<QuickSearchResult> {
         let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
 
-        let result = self
-            .index
-            .read()
-            .items
+        // Do not hold a read guard across Rayon joins. A nested job may
+        // request another read while a refresh is waiting to write.
+        if scope == SearchScope::Files {
+            let files = Arc::clone(&self.index.read().files);
+            return files::search(&files, &pattern, MAX_QUICK_RESULTS, None, cancelled);
+        }
+        let items = Arc::clone(&self.index.read().items);
+        let result = items
             .par_iter()
+            .take_any_while(|_| !cancelled())
             .filter_map(|search_item| {
                 if !search_scope_matches(&search_item.source, scope) {
                     return None;
@@ -537,10 +567,10 @@ impl Search {
                 QuickSearchAccumulator::merge,
             );
 
-        QuickSearchResult {
+        (!cancelled()).then_some(QuickSearchResult {
             hits: result.hits,
             has_more: result.matches > MAX_QUICK_RESULTS,
-        }
+        })
     }
 
     pub fn full_with_transaction_scope(
@@ -560,17 +590,32 @@ impl Search {
     }
 
     fn full_scored(&self, query: &str, scope: SearchScope, transaction: &Transaction) {
-        let index = self.index.read();
-        let items_n = index
-            .items
+        if scope == SearchScope::Files {
+            let files = Arc::clone(&self.index.read().files);
+            let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+            if let Some(result) = files::search(
+                &files,
+                &pattern,
+                FULL_SEARCH_MAX_HITS,
+                Some(transaction),
+                &|| transaction.aborted(),
+            ) {
+                if !result.hits.is_empty() {
+                    transaction.data(TransactionPayload::SearchHits(result.hits));
+                }
+                transaction.finished(TransactionPayload::None);
+            }
+            return;
+        }
+        let items = Arc::clone(&self.index.read().items);
+        let items_n = items
             .iter()
             .filter(|item| search_scope_matches(&item.source, scope))
             .count()
             .max(1) as u64;
         let progress = AtomicU32::new(0);
         let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
-        let hits = index
-            .items
+        let hits = items
             .par_iter()
             .try_fold(
                 || BestHits::new(FULL_SEARCH_MAX_HITS),
@@ -602,7 +647,7 @@ impl Search {
                     Ok(left)
                 },
             );
-        drop(index);
+        drop(items);
         let Ok(hits) = hits else { return };
         let hits = hits.into_sorted();
 
@@ -613,9 +658,7 @@ impl Search {
     }
 
     pub(crate) fn invalidate_workshop_titles(&self) {
-        self.index
-            .write()
-            .items
+        Arc::make_mut(&mut self.index.write().items)
             .retain(|item| !matches!(item.source, SearchItemSource::MyWorkshop { .. }));
     }
 
@@ -643,8 +686,7 @@ impl Search {
             index
                 .installed_addons
                 .insert(item.id, Arc::clone(&replacement));
-            if let Some(slot) = index
-                .items
+            if let Some(slot) = Arc::make_mut(&mut index.items)
                 .iter_mut()
                 .find(|slot| Arc::ptr_eq(slot, &existing))
             {

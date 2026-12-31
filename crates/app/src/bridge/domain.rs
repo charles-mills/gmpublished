@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{collections::HashSet, fmt, num::NonZeroU64, path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Serialize};
@@ -278,14 +279,30 @@ impl SearchRequestKey {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct SearchQuickRequest {
     key: SearchRequestKey,
+    cancelled: Arc<AtomicBool>,
 }
 
+// A request's identity stays stable while cancellation is in flight.
+impl PartialEq for SearchQuickRequest {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+impl Eq for SearchQuickRequest {}
+
 impl SearchQuickRequest {
-    pub(crate) const fn new(key: SearchRequestKey) -> Self {
-        Self { key }
+    pub(crate) fn new(key: SearchRequestKey) -> Self {
+        Self {
+            key,
+            cancelled: Arc::default(),
+        }
+    }
+
+    pub(crate) fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
     }
 
     pub(crate) const fn key(&self) -> &SearchRequestKey {
@@ -473,6 +490,7 @@ pub struct SearchFullStart {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SearchSession {
+    quick: Option<SearchQuickRequest>,
     generation: SearchGeneration,
     latest_mode: SearchMode,
     latest_query: String,
@@ -513,8 +531,9 @@ impl SearchSession {
         self.loading = true;
         self.has_more = false;
 
+        self.quick = Some(SearchQuickRequest::new(self.current_key()));
         SearchQueryChange {
-            quick_request: Some(SearchQuickRequest::new(self.current_key())),
+            quick_request: self.quick.clone(),
             cancel_task,
         }
     }
@@ -533,7 +552,7 @@ impl SearchSession {
         &mut self,
         batch: SearchQuickBatch,
     ) -> Option<SearchAcceptedQuickBatch> {
-        if !self.is_current_key(batch.key()) {
+        if self.quick.is_none() || !self.is_current_key(batch.key()) {
             return None;
         }
 
@@ -549,7 +568,7 @@ impl SearchSession {
     }
 
     pub(crate) fn fail_quick(&mut self, key: &SearchRequestKey) -> bool {
-        if !self.is_current_key(key) {
+        if self.quick.is_none() || !self.is_current_key(key) {
             return false;
         }
 
@@ -639,7 +658,18 @@ impl SearchSession {
         )
     }
 
+    pub(crate) const fn has_quick_query(&self) -> bool {
+        self.quick.is_some()
+    }
+
+    pub(crate) fn cancel_quick(&mut self) {
+        if let Some(request) = self.quick.take() {
+            request.cancelled.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn bump_generation(&mut self) {
+        self.cancel_quick();
         self.generation = self.generation.next();
     }
 

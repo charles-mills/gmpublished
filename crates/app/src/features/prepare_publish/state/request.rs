@@ -1,15 +1,14 @@
 use super::{
-    Generation, Instant, Mode, Path, PublishIconSubmitRequestEnvelope, PublishIconSubmitResult,
+    Generation, Mode, Path, PublishIconSubmitRequestEnvelope, PublishIconSubmitResult,
     PublishSubmitContext, PublishSubmitMode, PublishSubmitPreview, PublishSubmitRequest,
     PublishSubmitRequestEnvelope, PublishSubmitResult, State, UiError, default_icon_path,
     publish_selected_preview, selected_tags,
 };
 
 impl State {
-    pub(in super::super) fn begin_submit_at(
+    pub(in super::super) fn begin_submit(
         &mut self,
         context: PublishSubmitContext,
-        now: Instant,
     ) -> Option<PublishSubmitRequestEnvelope> {
         if !self.can_submit() {
             return None;
@@ -25,7 +24,7 @@ impl State {
         let preview = self.submit_preview(&context.temp_dir);
 
         let generation = self.bump_submit_generation();
-        self.begin_submit_pending(now);
+        self.submit_pending = true;
 
         Some(PublishSubmitRequestEnvelope {
             generation,
@@ -70,9 +69,8 @@ impl State {
         applied
     }
 
-    pub(in super::super) fn begin_publish_icon_at(
+    pub(in super::super) fn begin_publish_icon(
         &mut self,
-        now: Instant,
     ) -> Option<PublishIconSubmitRequestEnvelope> {
         if !self.can_publish_icon() {
             return None;
@@ -90,7 +88,7 @@ impl State {
         };
 
         let generation = self.bump_submit_generation();
-        self.begin_submit_pending(now);
+        self.submit_pending = true;
 
         Some(PublishIconSubmitRequestEnvelope {
             generation,
@@ -108,29 +106,6 @@ impl State {
         self.apply_submit_outcome(generation, result.map(|_result| ()))
     }
 
-    pub(in super::super) fn tick_submit_spinner(&mut self, now: Instant) -> bool {
-        self.submit.advance(now)
-    }
-
-    fn begin_submit_pending(&mut self, now: Instant) {
-        self.submit.start(now);
-    }
-
-    #[cfg(test)]
-    pub(in super::super) fn begin_submit(
-        &mut self,
-        context: PublishSubmitContext,
-    ) -> Option<PublishSubmitRequestEnvelope> {
-        self.begin_submit_at(context, Instant::now())
-    }
-
-    #[cfg(test)]
-    pub(in super::super) fn begin_publish_icon(
-        &mut self,
-    ) -> Option<PublishIconSubmitRequestEnvelope> {
-        self.begin_publish_icon_at(Instant::now())
-    }
-
     /// Failures are surfaced by the tasks overlay toast (and logged here);
     /// the modal itself only stops its spinner.
     fn apply_submit_outcome(
@@ -142,7 +117,7 @@ impl State {
             return false;
         }
 
-        self.submit.stop();
+        self.submit_pending = false;
         if let Err(error) = result {
             log::warn!("Prepare Publish submit failed: {error}");
         }

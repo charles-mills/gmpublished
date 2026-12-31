@@ -20,7 +20,7 @@ pub use thumbnail::{ThumbnailDecoder, validate_max_edge};
 pub use thumbnail_key::{
     THUMBNAIL_SOURCE_FILE_EXTENSION, ThumbnailKey, ThumbnailMode, normalized_url,
 };
-pub use types::{PreparedAnimation, PreparedAnimationFrame, PreparedThumbnail, ThumbnailRequest};
+pub use types::{PreparedAnimation, PreparedThumbnail, ThumbnailRequest};
 pub use types::{Thumbnail, ThumbnailError, ThumbnailInput, ThumbnailMetadata, ThumbnailResult};
 
 static THUMBNAIL_AGENT: LazyLock<ureq::Agent> = LazyLock::new(decode::http_agent);

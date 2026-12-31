@@ -121,7 +121,8 @@ pub mod steam_users {
 
 mod search;
 pub use search::{
-    FileSearchAddon, QuickSearchHit, QuickSearchResult, SearchItem, SearchItemSource, SearchScope,
+    FileSearchAddon, FileSearchEntry, FileSearchSegment, QuickSearchHit, QuickSearchResult,
+    SearchItem, SearchItemSource, SearchScope,
 };
 
 mod backend;

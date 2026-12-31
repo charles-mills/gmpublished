@@ -12,7 +12,6 @@ use crate::generation::Generation;
 use crate::media::preview_model::{
     PreviewContent, PreviewData, PreviewLoadError, PreviewLoadStage, PreviewRequest,
 };
-use crate::spinner_clock::SpinnerClock;
 use crate::widgets::split_pane;
 use gmpublished_domain::particles::{ControlPointIndex, MAX_CONTROL_POINTS};
 
@@ -95,7 +94,6 @@ pub struct State {
     workspace_camera_bounds: Option<crate::media::preview_model::ModelBounds>,
     workspace_material_tints: Vec<(usize, [u8; 3])>,
     workspace_skin_remap: Option<Vec<u16>>,
-    spinner: SpinnerClock,
     content_ui: ContentUiState,
     inspector_panes: split_pane::State<Pane>,
 }
@@ -320,7 +318,6 @@ impl Default for State {
             workspace_camera_bounds: None,
             workspace_material_tints: vec![],
             workspace_skin_remap: None,
-            spinner: SpinnerClock::Idle,
             content_ui: ContentUiState::None,
             inspector_panes: split_pane::State::vertical(
                 Pane::Viewer,
@@ -546,7 +543,6 @@ impl State {
         self.workspace_error = None;
         self.request = Some(request.clone());
         self.load = LoadState::Loading { stage: None };
-        self.spinner.stop();
         Some(request)
     }
 
@@ -571,7 +567,6 @@ impl State {
         self.workspace_material_tints.clear();
         self.workspace_skin_remap = None;
         self.request = Some(request.clone());
-        self.spinner.stop();
         self.content_ui = ContentUiState::from_request(&request);
         request
     }
@@ -603,12 +598,7 @@ impl State {
         self.stage_request = None;
         self.workspace_pending = true;
         self.workspace_error = None;
-        self.spinner.stop();
         request
-    }
-
-    pub(crate) const fn spinner_visible(&self) -> bool {
-        self.open && self.loading()
     }
 
     pub(crate) fn render_feedback(
@@ -644,10 +634,6 @@ impl State {
 
     pub(super) fn accepts_render_feedback(&self, generation: Generation) -> bool {
         self.open && self.request_id == generation
-    }
-
-    pub(crate) fn spinner_elapsed(&self) -> f32 {
-        self.spinner.elapsed()
     }
 
     pub(crate) fn fly_speed_readout(&self) -> Option<f32> {
@@ -708,9 +694,6 @@ impl State {
     pub(super) fn tick_animation(&mut self, now: Instant) {
         self.tick_stage(now);
         self.tick_model_animation(now);
-        if self.spinner_visible() {
-            self.spinner.advance_or_start(now);
-        }
 
         let ContentUiState::Map(map) = &mut self.content_ui else {
             return;
@@ -1198,7 +1181,6 @@ impl State {
         self.workspace_camera_bounds = None;
         self.workspace_material_tints.clear();
         self.workspace_skin_remap = None;
-        self.spinner.stop();
         self.content_ui = ContentUiState::None;
     }
 }

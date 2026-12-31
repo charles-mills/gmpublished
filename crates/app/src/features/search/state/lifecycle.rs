@@ -83,6 +83,27 @@ impl State {
         !self.input.trim().is_empty()
     }
 
+    pub(crate) const fn has_quick_query(&self) -> bool {
+        self.session.has_quick_query()
+    }
+
+    pub(crate) fn quick_query_for_refresh(&self) -> Option<String> {
+        (self.palette.expanded && self.has_quick_query()).then(|| self.input.clone())
+    }
+
+    pub(crate) fn resume_interrupted_quick_query(&mut self) -> Option<SearchQuickRequest> {
+        // Reopening during the exit animation keeps the input. The old job
+        // was cancelled on dismiss and can no longer clear the loading state.
+        if self.palette.expanded
+            && self.loading()
+            && !self.session.has_quick_query()
+            && self.session.active_full_task().is_none()
+        {
+            return self.edit_query(self.input.clone()).quick_request;
+        }
+        None
+    }
+
     pub(crate) fn edit_query(&mut self, input: String) -> QueryEditOutcome {
         if !self.palette.expanded {
             if self.palette.visible {
@@ -157,6 +178,7 @@ impl State {
             return None;
         }
         let cancel_task = self.session.active_full_task();
+        self.session.cancel_quick();
         self.palette.expanded = false;
         self.pending_quick = None;
         self.palette.presence.go(false, now);

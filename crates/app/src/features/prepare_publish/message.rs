@@ -71,7 +71,6 @@ pub enum Message {
     SubmitRequested,
     PublishIconRequested,
     PublishIconSubmitCompleted(Generation, Result<PublishIconSubmitResult, UiError>),
-    SubmitSpinnerTick(Instant),
     SubmitContextLoaded(Result<PublishSubmitContext, UiError>),
     PublishSubmitCompleted(Generation, Result<PublishSubmitResult, UiError>),
 }

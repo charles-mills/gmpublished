@@ -116,7 +116,7 @@ pub trait GridRow {
     /// Distinct from merely holding an animation: the play policy (hover,
     /// window focus) decides, and a pane that ignored it would tick frames
     /// for cards that are not playing.
-    fn is_animating(&self, play_gifs_by_default: bool) -> bool;
+    fn frame_remaining(&self, play_gifs_by_default: bool) -> Option<Duration>;
 
     fn advance_animation(&mut self, elapsed: Duration, play_gifs_by_default: bool) -> bool;
 
@@ -445,12 +445,30 @@ impl GridPane {
     }
 
     pub fn has_active_animations<R: GridRow>(&self, rows: &[R]) -> bool {
-        self.window_focused
-            && rows
-                .get(self.visible_row_range(rows.len()))
-                .unwrap_or_default()
-                .iter()
-                .any(|row| row.is_animating(self.play_gifs_by_default))
+        self.next_frame(rows).is_some()
+    }
+
+    fn next_frame<R: GridRow>(&self, rows: &[R]) -> Option<Duration> {
+        if !self.window_focused {
+            return None;
+        }
+        rows.get(self.visible_row_range(rows.len()))?
+            .iter()
+            .filter_map(|row| row.frame_remaining(self.play_gifs_by_default))
+            .min()
+    }
+
+    pub fn playback_subscription<R: GridRow>(&self, rows: &[R]) -> iced::Subscription<Instant> {
+        self.next_frame(rows)
+            .map_or_else(iced::Subscription::none, |remaining| {
+                crate::theme::motion::playback(self.last_animation_tick, remaining)
+            })
+    }
+
+    pub fn reset_idle_clock<R: GridRow>(&mut self, rows: &[R]) {
+        if !self.has_active_animations(rows) {
+            self.clear_animation_clock();
+        }
     }
 
     pub fn tick_visible_animations<R: GridRow>(
@@ -503,8 +521,8 @@ mod tests {
             addon_card::Thumbnail::Dead
         }
 
-        fn is_animating(&self, _play_gifs_by_default: bool) -> bool {
-            false
+        fn frame_remaining(&self, _play_gifs_by_default: bool) -> Option<std::time::Duration> {
+            None
         }
 
         fn advance_animation(

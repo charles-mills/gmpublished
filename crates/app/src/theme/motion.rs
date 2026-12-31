@@ -272,11 +272,26 @@ pub fn redraw_subscription(active: bool) -> Subscription<Instant> {
     }
 }
 
-/// GIF playback uses elapsed time. Tick every 50ms when it is the only animation running.
-const GIF_FRAME_INTERVAL: Duration = Duration::from_millis(50);
+/// Stable absolute deadlines survive unrelated rebuilds. Never emit an early
+/// tick: a completed one-shot with the same key cannot be resubscribed.
+pub fn at(deadline: Instant) -> Subscription<Instant> {
+    Subscription::run_with(deadline, |&at| {
+        futures::stream::once(async move {
+            while Instant::now() < at {
+                tokio::time::sleep_until(at.into()).await;
+            }
+            Instant::now()
+        })
+    })
+}
 
-pub fn gif_redraw_subscription() -> Subscription<Instant> {
-    time::every(GIF_FRAME_INTERVAL)
+/// Seed the playback clock once. Further wakes are tied to actual frame ends.
+pub fn playback(last: Option<Instant>, remaining: Duration) -> Subscription<Instant> {
+    let minimum = crate::media::thumbnail_animation::ANIMATION_TICK_INTERVAL;
+    last.map_or_else(
+        || time::every(minimum),
+        |last| at(last + remaining.max(minimum)),
+    )
 }
 
 pub fn scaled_alpha(color: Rgba, opacity: f32) -> Rgba {

@@ -10,8 +10,23 @@ use crate::generation::Generation;
 use iced::widget::operation;
 
 impl App {
+    pub(super) fn refresh_quick_query(&mut self) -> Task<RootMessage> {
+        let Some(query) = self.state.features.search.quick_query_for_refresh() else {
+            return Task::none();
+        };
+        self.apply_search_message(search::Message::QueryEdited(query), self.update_context)
+    }
+
     pub(super) fn search_focus_input_task(&self) -> Task<RootMessage> {
         operation::focus(search::SEARCH_INPUT_ID)
+    }
+
+    // Only the most recent debounce or slot waiter can submit work. Dropping
+    // the receiver never frees a running worker's slot prematurely.
+    pub(super) fn replace_quick_task(&mut self, task: Task<RootMessage>) -> Task<RootMessage> {
+        let (task, handle) = task.abortable();
+        self.quick_search_task = Some(handle.abort_on_drop());
+        task
     }
 
     pub(super) fn search_quick_debounce_task(
@@ -20,20 +35,46 @@ impl App {
     ) -> Task<RootMessage> {
         Task::future(async move {
             tokio::time::sleep(search::QUICK_SEARCH_DEBOUNCE).await;
-            RootMessage::Search(search::Message::QuickDebounced(request))
+            request
+        })
+        .then(|request| {
+            if request.cancelled() {
+                Task::none()
+            } else {
+                Task::done(RootMessage::Search(search::Message::QuickDebounced(
+                    request,
+                )))
+            }
         })
     }
 
     pub(super) fn search_quick_task(&self, request: SearchQuickRequest) -> Task<RootMessage> {
-        let key = request.key().clone();
-        self.environment
-            .ctx
-            .run_blocking("search-quick", move |app| app.quick_search(&request))
-            .map(move |result| {
-                RootMessage::Search(search::Message::QuickSearchCompleted(
-                    key.clone(),
-                    result.ui_err(),
-                ))
+        let ctx = self.environment.ctx.clone();
+        let worker = request.clone();
+        Task::future(self.quick_search_slot.clone().lock_owned())
+            .then(move |slot| {
+                if worker.cancelled() {
+                    return Task::none();
+                }
+                let worker = worker.clone();
+                ctx.run_blocking("search-quick", move |app| {
+                    let _slot = slot;
+                    app.quick_search(&worker)
+                })
+            })
+            .then(move |result| {
+                if request.cancelled() {
+                    return Task::none();
+                }
+                let result = match result.ui_err() {
+                    Ok(Some(batch)) => Ok(batch),
+                    Ok(None) => return Task::none(),
+                    Err(error) => Err(error),
+                };
+                Task::done(RootMessage::Search(search::Message::QuickSearchCompleted(
+                    request.key().clone(),
+                    result,
+                )))
             })
     }
 

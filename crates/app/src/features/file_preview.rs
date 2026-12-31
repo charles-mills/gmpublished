@@ -23,9 +23,11 @@ pub fn embedded_expanded(state: &State) -> bool {
     state.is_open() && state.expanded()
 }
 
-pub fn subscription(state: &State) -> Subscription<Message> {
-    let animation = if state.spinner_visible()
-        || state.audio_playing()
+pub fn subscription(state: &State, visible: bool) -> Subscription<Message> {
+    if !visible {
+        return state.render_feedback_subscription();
+    }
+    let animation = if state.audio_playing()
         || state.model_playing()
         || state.fly_speed_readout_visible()
         || state.stage_falling()

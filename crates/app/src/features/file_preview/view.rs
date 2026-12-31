@@ -213,7 +213,7 @@ pub(super) fn body<'a>(
         );
         return container(
             column![
-                spinner(&tokens, state.spinner_elapsed(), SPINNER_SIZE),
+                spinner(&tokens, SPINNER_SIZE),
                 text(loading_text)
                     .size(tokens.typography.body_sm)
                     .color(Color::from(tokens.colors.text_dim)),

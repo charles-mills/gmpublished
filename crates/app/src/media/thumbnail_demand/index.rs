@@ -14,6 +14,7 @@ use super::{Demand, DemandCapabilities, DemandId, Owner, Priority};
 
 #[derive(Default)]
 pub(super) struct DemandIndex {
+    pub(super) pressured: bool,
     entries: HashMap<InterestKey, DemandEntry>,
     key_to_interests: HashMap<ThumbnailKey, Vec<InterestKey>>,
     active_jobs: HashMap<ThumbnailKey, ActiveJob>,
@@ -197,7 +198,7 @@ impl DemandIndex {
         // (their entry is gone, or no longer queued) and setting aside the ones
         // that are merely blocked right now so they are not lost.
         let selected = self.take_startable(false).or_else(|| {
-            allow_cache_only
+            (allow_cache_only && !self.pressured)
                 .then(|| self.take_startable(true))
                 .flatten()
         });
@@ -259,6 +260,11 @@ impl DemandIndex {
                 continue;
             }
 
+            if self.pressured && entry.priority == Priority::Prefetch {
+                // Remaining entries have the same or lower priority.
+                heap.push(candidate);
+                break None;
+            }
             let blocked = self.active_jobs.contains_key(&entry.key)
                 || (entry.key.mode() == ThumbnailMode::Static
                     && self.active_jobs.keys().any(|active| {

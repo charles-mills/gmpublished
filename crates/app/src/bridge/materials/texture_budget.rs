@@ -1,4 +1,5 @@
 use super::{HashMap, Mutex, TextureAssetError, TextureResidentId};
+use crate::media::residency::{DECODED_TEXTURES, Lease};
 
 #[derive(Clone, Copy, Debug, Default)]
 struct ResidentCost {
@@ -9,7 +10,7 @@ struct ResidentCost {
 #[derive(Debug, Default)]
 struct AdmissionState {
     cost: ResidentCost,
-    admitted: HashMap<TextureResidentId, ResidentCost>,
+    admitted: HashMap<TextureResidentId, (ResidentCost, Lease)>,
     rejected: HashMap<TextureResidentId, TextureAssetError>,
 }
 
@@ -45,7 +46,7 @@ impl DecodedTextureBudget {
             .admitted
             .iter()
             .filter(|(id, _)| id.first_source_mip > 0)
-            .map(|(_, cost)| cost.images)
+            .map(|(_, (cost, _))| cost.images)
             .sum()
     }
 
@@ -86,16 +87,20 @@ impl DecodedTextureBudget {
             bytes: total_bytes.expect("checked above"),
             images: total_images.expect("checked above"),
         };
-        state
-            .admitted
-            .insert(id.clone(), ResidentCost { bytes, images });
+        state.admitted.insert(
+            id.clone(),
+            (
+                ResidentCost { bytes, images },
+                DECODED_TEXTURES.acquire(bytes as u64),
+            ),
+        );
         drop(state);
         Ok(())
     }
 
     pub(super) fn release(&self, id: &TextureResidentId) {
         let mut state = self.state.lock();
-        if let Some(cost) = state.admitted.remove(id) {
+        if let Some((cost, _lease)) = state.admitted.remove(id) {
             state.cost.bytes -= cost.bytes;
             state.cost.images -= cost.images;
         }

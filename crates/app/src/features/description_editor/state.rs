@@ -758,6 +758,26 @@ impl State {
         had_media
     }
 
+    pub(super) fn playback_subscription(&self) -> iced::Subscription<Instant> {
+        if self.has_active_animation()
+            && let Some(session) = &self.session
+            && let Some(delay) = session
+                .media
+                .values()
+                .filter_map(|e| match e {
+                    MediaEntry::Ready {
+                        animation: Some(animation),
+                        ..
+                    } => Some(animation.remaining()),
+                    _ => None,
+                })
+                .min()
+        {
+            return crate::theme::motion::playback(self.last_animation_tick, delay);
+        }
+        iced::Subscription::none()
+    }
+
     pub(crate) fn has_active_animation(&self) -> bool {
         (self.window_focused || !self.focus_initialized)
             && self.session.as_ref().is_some_and(|session| {

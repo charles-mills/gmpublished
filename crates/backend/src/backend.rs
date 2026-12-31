@@ -195,10 +195,9 @@ impl Backend {
     pub fn sync_installed_search(
         &self,
         addons: Vec<crate::search::SearchItem>,
-        files: Vec<crate::search::SearchItem>,
+        files: Vec<crate::search::FileSearchSegment>,
     ) {
-        self.search.sync_installed_addons(addons);
-        self.search.sync_installed_addon_files(files);
+        self.search.sync_installed(addons, files);
     }
 
     #[must_use]
@@ -208,6 +207,16 @@ impl Backend {
         scope: crate::search::SearchScope,
     ) -> crate::search::QuickSearchResult {
         self.search.quick_search_with_scope(query, scope)
+    }
+
+    pub fn quick_search_cancellable(
+        &self,
+        query: &str,
+        scope: crate::search::SearchScope,
+        cancelled: impl Fn() -> bool + Sync,
+    ) -> Option<crate::search::QuickSearchResult> {
+        self.search
+            .quick_search_cancellable(query, scope, cancelled)
     }
 
     pub fn full_search(

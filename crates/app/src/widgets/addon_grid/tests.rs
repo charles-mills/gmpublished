@@ -922,7 +922,9 @@ fn column_reflow_bounds_cross_row_travel_then_settles_and_reconciles_hover() {
     let _ = state.set_items(items(&[100.0; 20]));
     let _ = state.set_viewport_size_at(iced::Size::new(200.0, 500.0), now);
     let original = state.card_position(1).unwrap();
-    state.cursor = Some(original + iced::Vector::new(20.0, 20.0));
+    state
+        .cursor
+        .set(Some(original + iced::Vector::new(20.0, 20.0)));
     let _ = state.reconcile_hover(now);
     let _ = state.set_viewport_size_at(iced::Size::new(500.0, 500.0), now);
     let id = state.items[1].id().clone();
@@ -930,7 +932,9 @@ fn column_reflow_bounds_cross_row_travel_then_settles_and_reconciles_hover() {
     assert_ne!(animated, original);
     assert_eq!(state.reflow_offset(&id, now), iced::Vector::new(0.0, 6.0));
     assert!(state.reflow_opacity(&id, now) < 1.0);
-    state.cursor = Some(animated + iced::Vector::new(20.0, 20.0));
+    state
+        .cursor
+        .set(Some(animated + iced::Vector::new(20.0, 20.0)));
     let _ = state.reconcile_hover(now);
     assert_eq!(state.hover_target_id_at(now), Some(&id));
     assert!(state.needs_visible_card_ticks());
@@ -938,7 +942,7 @@ fn column_reflow_bounds_cross_row_travel_then_settles_and_reconciles_hover() {
     let midpoint = now + Duration::from_millis(90);
     let halfway = state.reflow_offset(&id, midpoint);
     assert!(halfway.y.abs() < state.reflow_offset(&id, now).y.abs());
-    state.cursor = Some(iced::Point::new(-1.0, -1.0));
+    state.cursor.set(Some(iced::Point::new(-1.0, -1.0)));
     let messages = state.tick_visible_card_motion(now + Duration::from_millis(200));
     assert!(state.reflow_offsets.is_empty());
     assert!(!state.reflow_motion.needs_ticks());
@@ -1131,4 +1135,44 @@ fn capture_gallery_reflow_motion_frames() {
             frame.into(),
         );
     }
+}
+
+#[test]
+fn pointer_motion_inside_one_card_does_not_publish_updates() {
+    let mut state = State::default();
+    state.metrics.motion.reduce_motion = true;
+    let _ = state.set_items(items(&[100.0, 100.0]));
+    let _ = apply(&mut state, Message::ViewportResized(200, 500));
+    let center = card_center(&state, 0);
+    let now = std::time::Instant::now();
+    assert!(state.track_pointer(Some(center), now));
+    let _ = apply(&mut state, Message::PointerChanged);
+    for i in 1..=1000 {
+        assert!(!state.track_pointer(Some(center + iced::Vector::new(0.0, i as f32 / 100.0)), now));
+    }
+    assert_eq!(state.cursor.get().unwrap().y, center.y + 10.0);
+    assert!(state.track_pointer(None, now));
+    let _ = apply(&mut state, Message::PointerChanged);
+    assert!(!state.track_pointer(None, now));
+}
+
+#[test]
+fn metadata_preserves_geometry_and_rechecks_hover_while_title_changes_invalidate() {
+    let mut state = State::default();
+    let _ = apply(&mut state, Message::ViewportResized(500, 500));
+    let make = |title: &str, enabled| {
+        Item::new(addon_card::Data::addon(CardId::from("same"), title).with_enabled(enabled))
+    };
+    let _ = state.set_items(vec![make("Title", true)]);
+    let center = card_center(&state, 0);
+    let _ = apply(&mut state, Message::CursorMoved(center));
+    let initial = state.layout_cache_generation();
+    let messages = state.patch_items(vec![(0, make("Title", false))]);
+    assert_eq!(
+        messages,
+        vec![Message::CardHoverChanged("same".into(), false)]
+    );
+    assert_eq!(state.layout_cache_generation(), initial);
+    let _ = state.patch_items(vec![(0, make("A different title", true))]);
+    assert_ne!(state.layout_cache_generation(), initial);
 }

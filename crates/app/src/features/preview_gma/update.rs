@@ -10,10 +10,10 @@ pub fn browser_rows_scrollable_id() -> iced::widget::Id {
 use super::{Effect, Message, State};
 use crate::widgets::bbcode::normalize_description_url;
 
-pub fn update_at(state: &mut State, message: Message, now: std::time::Instant) -> Vec<Effect> {
+pub fn update_at(state: &mut State, message: Message, _now: std::time::Instant) -> Vec<Effect> {
     match message {
         Message::OpenRequested(target) => {
-            let request = state.begin_open_at(target, now);
+            let request = state.begin_open(target);
             let mut effects = vec![
                 Effect::ModalOpenRequested,
                 Effect::ArchiveOpenRequested(request),

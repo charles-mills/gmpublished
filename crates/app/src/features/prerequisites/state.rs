@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use crate::features::shell::Route;
 use crate::features::steam_session::ConnectionStatus;
@@ -72,10 +71,6 @@ pub struct State {
     /// Last observed connection level, so `observe_steam` can report the
     /// disconnected → connected edge rather than the level.
     steam_connected: bool,
-    /// Anchored on the first tick after a busy panel appears, so the spinner
-    /// phase is a pure function of the clock the shell already runs.
-    spinner_anchor: Option<Instant>,
-    spinner_now: Option<Instant>,
 }
 
 impl Default for State {
@@ -87,8 +82,6 @@ impl Default for State {
             steam_installed: true,
             steam_failed: false,
             steam_connected: false,
-            spinner_anchor: None,
-            spinner_now: None,
         }
     }
 }
@@ -129,23 +122,12 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn animating(&self, route: Route, steam: ConnectionStatus) -> bool {
         matches!(
             blocker_for(route, steam, self),
             Some(Blocker::SteamConnecting | Blocker::GameSearching)
         )
-    }
-
-    pub(crate) fn tick(&mut self, now: Instant) {
-        self.spinner_anchor.get_or_insert(now);
-        self.spinner_now = Some(now);
-    }
-
-    pub(crate) fn spinner_elapsed(&self) -> f32 {
-        match (self.spinner_anchor, self.spinner_now) {
-            (Some(anchor), Some(now)) => now.saturating_duration_since(anchor).as_secs_f32(),
-            _ => 0.0,
-        }
     }
 }
 

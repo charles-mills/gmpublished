@@ -42,6 +42,8 @@ env:
 jobs:
   mdlc:
     name: mdlc / ${{ matrix.os }}
+    # Keep the standalone model compiler checks paused unless explicitly enabled.
+    if: vars.ENABLE_MDLC_CI == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

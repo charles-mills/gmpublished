@@ -12,7 +12,9 @@ use bytemuck::{Pod, Zeroable};
 
 use std::mem;
 
-const INITIAL_INSTANCES: usize = 2_000;
+// Each clip layer has separate solid and gradient buffers. Grow each
+// independently to the next power of two when a larger batch arrives.
+const INITIAL_INSTANCES: usize = 32;
 
 /// The properties of a quad.
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -127,6 +129,10 @@ impl State {
     }
 
     pub fn trim(&mut self) {
+        // Drop surplus buffers after closing a layer-heavy view.
+        if self.layers.len() > self.prepare_layer.saturating_mul(2).max(32) {
+            self.layers.truncate(self.prepare_layer.max(32));
+        }
         self.prepare_layer = 0;
     }
 }
@@ -161,6 +167,7 @@ impl Pipeline {
 pub struct Layer {
     constants: wgpu::BindGroup,
     constants_buffer: wgpu::Buffer,
+    uniforms: Option<Uniforms>,
     solid: solid::Layer,
     gradient: gradient::Layer,
 }
@@ -186,6 +193,7 @@ impl Layer {
         Self {
             constants,
             constants_buffer,
+            uniforms: None,
             solid: solid::Layer::new(device),
             gradient: gradient::Layer::new(device),
         }
@@ -221,6 +229,10 @@ impl Layer {
         scale: f32,
     ) {
         let uniforms = Uniforms::new(transformation, scale);
+        if self.uniforms == Some(uniforms) {
+            return;
+        }
+        self.uniforms = Some(uniforms);
         let bytes = bytemuck::bytes_of(&uniforms);
 
         belt.write_buffer(
@@ -321,7 +333,7 @@ fn color_target_state(format: wgpu::TextureFormat) -> [Option<wgpu::ColorTargetS
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Zeroable, bytemuck::Pod)]
 struct Uniforms {
     transform: [f32; 16],
     scale: f32,

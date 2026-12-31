@@ -76,7 +76,7 @@ impl<M> Action<M> {
 
 pub enum Glyph {
     Icon(svg::Handle),
-    Spinner(f32),
+    Spinner,
 }
 
 pub struct RouteState<M> {
@@ -139,9 +139,7 @@ pub fn view<'a, M: Clone + 'a>(state: RouteState<M>, ctx: ViewCtx<'a>) -> Elemen
                 color: Some(tone.glyph_color(&tokens)),
             })
             .into(),
-        Glyph::Spinner(elapsed) => {
-            super::spinner::spinner(&tokens, elapsed, tokens.icon_size(GLYPH_SIZE) * 0.7)
-        }
+        Glyph::Spinner => super::spinner::spinner(&tokens, tokens.icon_size(GLYPH_SIZE) * 0.7),
     };
 
     let disc = container(inner)

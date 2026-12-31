@@ -7,7 +7,7 @@ mod update;
 mod view;
 
 pub use effect::Effect;
-use iced::{Subscription, time};
+use iced::Subscription;
 pub use message::Message;
 
 pub use model::{
@@ -20,10 +20,5 @@ pub use update::{browser_rows_scrollable_id, nav_path_scrollable_id, update_at};
 pub use view::view;
 
 pub fn subscription(state: &State) -> Subscription<Message> {
-    if state.has_active_animation() || state.spinner_visible() {
-        time::every(crate::media::thumbnail_animation::ANIMATION_TICK_INTERVAL)
-            .map(Message::AnimationTick)
-    } else {
-        Subscription::none()
-    }
+    state.playback_subscription().map(Message::AnimationTick)
 }

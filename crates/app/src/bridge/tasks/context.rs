@@ -203,7 +203,7 @@ impl BackendContext {
     pub(crate) fn sync_installed_addon_search(
         &self,
         addons: Vec<gmpublished_backend::SearchItem>,
-        files: Vec<gmpublished_backend::SearchItem>,
+        files: Vec<gmpublished_backend::FileSearchSegment>,
     ) {
         self.services.sync_installed_search(addons, files);
     }
@@ -405,7 +405,7 @@ impl BackendContext {
         self.transaction_tasks.error(transaction_id, error.into())
     }
 
-    pub(crate) fn task_events(&self) -> Subscription<TaskEvent> {
+    pub(crate) fn task_events(&self) -> Subscription<Vec<TaskEvent>> {
         self.task_events.subscription()
     }
 

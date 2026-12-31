@@ -10,6 +10,13 @@ use std::collections::HashMap;
 
 use std::sync::Arc;
 
+// Keep mapped transfer buffers hot during a burst, then release the large
+// ones. Submitted copies retain their own references until completion.
+#[cfg(feature = "image")]
+const LARGE_UPLOAD: usize = 4 * 1024 * 1024;
+#[cfg(feature = "image")]
+const REUSE_WINDOW: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub struct Cache {
     atlas: Atlas,
     #[cfg(feature = "image")]
@@ -37,6 +44,7 @@ impl Cache {
             raster: Raster {
                 cache: crate::image::raster::Cache::default(),
                 pending: HashMap::new(),
+                last_large: None,
                 belt: wgpu::util::StagingBelt::new(2 * 1024 * 1024),
             },
             #[cfg(feature = "svg")]
@@ -118,6 +126,9 @@ impl Cache {
                 self.raster.belt.finish();
                 let submission = queue.submit([encoder.finish()]);
                 self.raster.belt.recall();
+                if image.len() > LARGE_UPLOAD {
+                    self.raster.last_large = Some(core::time::Instant::now());
+                }
 
                 let Some(entry) = entry else {
                     return Err(core::image::Error::OutOfMemory);
@@ -275,10 +286,18 @@ impl Cache {
             .map(|entry| (entry, self.atlas.bind_group()))
     }
 
-    pub fn trim(&mut self) {
+    pub fn trim(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
         #[cfg(feature = "image")]
         {
             self.receive();
+            if self
+                .raster
+                .last_large
+                .is_some_and(|t| t.elapsed() >= REUSE_WINDOW)
+            {
+                self.raster.belt = wgpu::util::StagingBelt::new(2 * 1024 * 1024);
+                self.raster.last_large = None;
+            }
             self.raster.cache.trim(&mut self.atlas, |_bind_group| {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.worker.drop(_bind_group);
@@ -287,6 +306,8 @@ impl Cache {
 
         #[cfg(feature = "svg")]
         self.vector.trim(&mut self.atlas); // TODO: Concurrency
+
+        self.atlas.trim(device, encoder);
     }
 
     #[cfg(feature = "image")]
@@ -354,6 +375,7 @@ impl Drop for Cache {
 struct Raster {
     cache: crate::image::raster::Cache,
     pending: HashMap<core::image::Id, Vec<Callback>>,
+    last_large: Option<crate::core::time::Instant>,
     belt: wgpu::util::StagingBelt,
 }
 
@@ -425,6 +447,7 @@ mod worker {
                 backend,
                 texture_layout,
                 shell: shell.clone(),
+                last_large: None,
                 belt: wgpu::util::StagingBelt::new(4 * 1024 * 1024),
                 jobs: jobs_receiver,
                 output: work_sender,
@@ -475,6 +498,7 @@ mod worker {
         backend: wgpu::Backend,
         texture_layout: wgpu::BindGroupLayout,
         shell: Shell,
+        last_large: Option<crate::core::time::Instant>,
         belt: wgpu::util::StagingBelt,
         jobs: mpsc::Receiver<Job>,
         output: mpsc::SyncSender<Work>,
@@ -513,7 +537,20 @@ mod worker {
                     return;
                 }
 
-                let Ok(job) = self.jobs.recv() else {
+                let job = if let Some(last) = self.last_large {
+                    let remaining = super::REUSE_WINDOW.saturating_sub(last.elapsed());
+                    match self.jobs.recv_timeout(remaining) {
+                        Ok(job) => job,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            self.belt = wgpu::util::StagingBelt::new(4 * 1024 * 1024);
+                            self.last_large = None;
+                            continue;
+                        }
+                    }
+                } else if let Ok(job) = self.jobs.recv() {
+                    job
+                } else {
                     return;
                 };
 
@@ -584,6 +621,9 @@ mod worker {
             self.belt.finish();
             let submission = self.queue.submit([encoder.finish()]);
             self.belt.recall();
+            if rgba.len() > super::LARGE_UPLOAD {
+                self.last_large = Some(crate::core::time::Instant::now());
+            }
 
             let bind_group = atlas.bind_group().clone();
 

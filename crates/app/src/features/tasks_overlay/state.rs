@@ -29,7 +29,6 @@ pub struct Toast {
     status: TransactionStatus,
     progress: f64,
     total_bytes: u64,
-    started_at: Instant,
     outcome: Outcome,
     presence: motion::Presence<bool>,
     expiring: bool,
@@ -49,7 +48,6 @@ impl Toast {
             status,
             progress: 0.0,
             total_bytes: 0,
-            started_at: now,
             outcome: Outcome::Pending,
             presence,
             expiring: false,
@@ -80,16 +78,21 @@ impl Toast {
         &self.outcome
     }
 
+    fn expiry(&self) -> Option<Instant> {
+        match self.outcome {
+            Outcome::Finished { at } | Outcome::Error { at, .. } if !self.expiring => {
+                Some(at + EXPIRE_HOLD)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) const fn pending(&self) -> bool {
         matches!(self.outcome, Outcome::Pending)
     }
 
     pub(crate) const fn cancellable(&self) -> bool {
         self.pending() && !matches!(self.kind, TaskKind::Notice)
-    }
-
-    pub(crate) fn spinner_elapsed(&self, now: Instant) -> f32 {
-        now.saturating_duration_since(self.started_at).as_secs_f32()
     }
 
     pub(crate) fn presence(&self, now: Instant) -> f32 {
@@ -160,9 +163,14 @@ impl State {
         self.toasts.is_empty()
     }
 
-    /// Keep ticking through the expiry hold as well as spinner and exit animations.
+    // Pending spinners animate locally. The root clock is needed only
+    // during an enter/exit transition. Hold deadlines are independent.
     pub(crate) fn needs_ticks(&self) -> bool {
-        !self.toasts.is_empty()
+        self.toasts.iter().any(|t| t.presence.needs_ticks())
+    }
+
+    pub(crate) fn next_expiry(&self) -> Option<Instant> {
+        self.toasts.iter().filter_map(Toast::expiry).min()
     }
 
     pub(crate) fn max_visible(viewport_height: f32) -> usize {
@@ -212,11 +220,7 @@ impl State {
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
         let mut changed = false;
         for toast in &mut self.toasts {
-            let expire_at = match toast.outcome {
-                Outcome::Pending => None,
-                Outcome::Finished { at } | Outcome::Error { at, .. } => Some(at + EXPIRE_HOLD),
-            };
-            if !toast.expiring && expire_at.is_some_and(|at| now >= at) {
+            if toast.expiry().is_some_and(|at| now >= at) {
                 toast.expiring = true;
                 if self.reduce_motion {
                     toast.presence.snap(false);
@@ -270,6 +274,29 @@ mod tests {
         state.tick(now + EXPIRE_HOLD);
         assert!(state.is_empty());
         assert!(!state.needs_ticks());
+    }
+
+    #[test]
+    fn expiry_tracks_earliest_pending_notice_across_overlaps_and_resume() {
+        let mut state = State::default();
+        state.set_reduce_motion(true);
+        let now = Instant::now();
+        let later = now + Duration::from_millis(900);
+        for (id, at) in [(1, now), (2, later)] {
+            state.apply_task_events(
+                vec![
+                    event(id, started(TaskKind::Notice, TransactionStatus::Notice)),
+                    event(id, TaskUpdate::Finished),
+                ],
+                at,
+            );
+        }
+        assert_eq!(state.next_expiry(), Some(now + EXPIRE_HOLD));
+        state.tick(now + EXPIRE_HOLD);
+        assert_eq!(state.next_expiry(), Some(later + EXPIRE_HOLD));
+        state.tick(later + Duration::from_secs(60));
+        assert!(state.is_empty());
+        assert_eq!(state.next_expiry(), None);
     }
 
     #[test]
@@ -367,6 +394,8 @@ mod tests {
         assert!(!state.toasts()[0].cancellable());
 
         state.tick(now + Duration::from_millis(2400));
+        assert!(!state.needs_ticks());
+        assert_eq!(state.next_expiry(), Some(now + EXPIRE_HOLD));
         assert_eq!(state.toasts().len(), 1);
 
         state.tick(now + Duration::from_millis(2600));

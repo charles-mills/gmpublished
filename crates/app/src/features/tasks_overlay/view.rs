@@ -186,15 +186,7 @@ fn status_icon<'a>(
                 spinner_tokens.colors.text_on_neutral,
                 toast.presence(now),
             );
-            widgets::spinner::spinner(
-                &spinner_tokens,
-                if tokens.motion.enabled() {
-                    toast.spinner_elapsed(now)
-                } else {
-                    0.0
-                },
-                tokens.icon_size(ICON_SIZE),
-            )
+            widgets::spinner::spinner(&spinner_tokens, tokens.icon_size(ICON_SIZE))
         }
         Outcome::Finished { .. } => {
             svg_icon(assets::icons::check(), color, tokens.icon_size(ICON_SIZE)).into()

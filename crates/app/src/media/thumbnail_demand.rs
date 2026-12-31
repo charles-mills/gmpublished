@@ -150,8 +150,19 @@ impl Manager {
         self.batch_with_pump(ctx, immediate)
     }
 
+    fn set_pressure(&mut self, pressured: bool) {
+        self.index.pressured = pressured;
+        let normal = self.config.memory_capacity_bytes;
+        self.cache
+            .set_capacity(if pressured { normal / 4 } else { normal }.max(1));
+    }
+
     pub(crate) fn update(&mut self, ctx: &BackendContext, message: Message) -> Task<Message> {
         match message {
+            Message::Pressure(pressured) => {
+                self.set_pressure(pressured);
+                self.pump(ctx)
+            }
             Message::WorkerFinished {
                 key,
                 job_id,
@@ -576,6 +587,44 @@ fn retry_delay(attempt: RetryAttempt, error: &ThumbnailDeliveryError) -> Option<
 mod tests {
 
     use super::*;
+
+    #[test]
+    fn pressure_trims_the_cache_and_defers_only_speculative_work() {
+        let mut manager = Manager::new(Config {
+            memory_capacity_bytes: 4096,
+            ..Config::default()
+        });
+        let input = |id: &str| ThumbnailInput::from_url(format!("https://example.invalid/{id}"));
+        for i in 0..4 {
+            manager.cache_thumbnail(
+                input(&i.to_string()).cache_key(16),
+                solid_thumbnail(16, 16, i),
+            );
+        }
+        assert!(manager.cache.weight() > 1024);
+        manager.set_pressure(true);
+        assert!(manager.cache.weight() <= 1024);
+        let _ = manager.apply_demands(DemandSet {
+            owner: Owner::InstalledAddons,
+            generation: Generation::from_raw(9),
+            replace: ReplaceMode::Owner,
+            demands: vec![
+                demand("next", input("next"), 64, Priority::Prefetch),
+                demand("visible", input("visible"), 64, Priority::VisibleRow),
+            ],
+        });
+        assert_eq!(
+            manager.next_candidate_for_test().unwrap().priority,
+            Priority::VisibleRow
+        );
+        assert!(manager.next_candidate_for_test().is_none());
+        manager.set_pressure(false);
+        assert_eq!(manager.cache.capacity(), 4096);
+        assert_eq!(
+            manager.next_candidate_for_test().unwrap().priority,
+            Priority::Prefetch
+        );
+    }
 
     #[test]
     fn cached_demand_delivers_ready_without_queueing_decode() {

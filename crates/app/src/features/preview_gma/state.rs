@@ -73,8 +73,6 @@ pub struct State {
     author_requested: bool,
     author_fetch_failed: bool,
     download_count_formatter: DownloadCountFormatter,
-    spinner_started_at: Option<Instant>,
-    spinner_now: Option<Instant>,
     thumbnail_url: Option<String>,
     thumbnail: ThumbnailState,
     last_animation_tick: Option<Instant>,
@@ -112,8 +110,6 @@ impl Default for State {
             author_requested: false,
             author_fetch_failed: false,
             download_count_formatter: DownloadCountFormatter::default(),
-            spinner_started_at: None,
-            spinner_now: None,
             thumbnail_url: None,
             thumbnail: ThumbnailState::default(),
             last_animation_tick: None,
@@ -363,6 +359,18 @@ impl State {
         self.last_animation_tick = None;
     }
 
+    pub(super) fn playback_subscription(&self) -> iced::Subscription<Instant> {
+        if self.has_active_animation()
+            && let ThumbnailState::Ready {
+                animation: Some(animation),
+                ..
+            } = &self.thumbnail
+        {
+            return crate::theme::motion::playback(self.last_animation_tick, animation.remaining());
+        }
+        iced::Subscription::none()
+    }
+
     pub(crate) fn has_active_animation(&self) -> bool {
         self.open
             && self.window_focused
@@ -397,7 +405,7 @@ impl State {
         }
     }
 
-    pub(super) fn begin_open_at(&mut self, target: OpenTarget, now: Instant) -> OpenRequest {
+    pub(super) fn begin_open(&mut self, target: OpenTarget) -> OpenRequest {
         self.request_id.bump();
         self.text_generation.bump();
         self.localized_requested = false;
@@ -419,8 +427,6 @@ impl State {
         self.workshop_metadata_requested = self.workshop_id.is_none();
         self.author_requested = false;
         self.author_fetch_failed = false;
-        self.spinner_started_at = Some(now);
-        self.spinner_now = None;
         // Seed the preview from the click source so the pipeline can serve
         // the grid's cached image immediately; otherwise reserve the square
         // as pending until metadata resolves a URL (or rules one out).
@@ -440,11 +446,6 @@ impl State {
             path: target.path,
             workshop_id: self.workshop_id,
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn begin_open(&mut self, target: OpenTarget) -> OpenRequest {
-        self.begin_open_at(target, Instant::now())
     }
 
     pub(super) fn apply_archive_opened(
@@ -553,17 +554,6 @@ impl State {
             return None;
         }
         self.archive_path.clone()
-    }
-
-    pub(crate) fn spinner_visible(&self) -> bool {
-        self.open && (self.loading || self.thumbnail_loading())
-    }
-
-    pub(crate) fn spinner_elapsed(&self) -> f32 {
-        match (self.spinner_started_at, self.spinner_now) {
-            (Some(started), Some(now)) => now.saturating_duration_since(started).as_secs_f32(),
-            _ => 0.0,
-        }
     }
 
     pub(super) fn take_workshop_metadata_request(&mut self) -> Option<MetadataRequest> {
@@ -696,12 +686,8 @@ impl State {
     }
 
     pub(super) fn tick_animation(&mut self, now: Instant) -> bool {
-        let spinning = self.spinner_visible();
-        if spinning {
-            self.spinner_now = Some(now);
-        }
         let Some(last_tick) = self.last_animation_tick.replace(now) else {
-            return spinning;
+            return false;
         };
         if !self.window_focused {
             return false;
@@ -739,8 +725,6 @@ impl State {
         self.workshop_metadata_requested = true;
         self.author_requested = true;
         self.author_fetch_failed = false;
-        self.spinner_started_at = None;
-        self.spinner_now = None;
         self.seed = OpenSeed::default();
         self.thumbnail_url = None;
         self.thumbnail = ThumbnailState::None;

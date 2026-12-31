@@ -10,7 +10,7 @@ pub use layer::Layer;
 
 use allocator::Allocator;
 
-pub const DEFAULT_SIZE: u32 = 2048;
+pub const DEFAULT_SIZE: u32 = 1024;
 pub const MAX_SIZE: u32 = 2048;
 
 use crate::core::Size;
@@ -120,8 +120,9 @@ impl Atlas {
             let entry = self.allocate(width, height)?;
 
             // We grow the internal texture after allocating if necessary
-            let new_layers = self.layers.len() - current_size;
-            self.grow(new_layers, device, encoder, self.backend);
+            if self.layers.len() != current_size {
+                self.resize(current_size, device, encoder);
+            }
 
             entry
         };
@@ -425,23 +426,40 @@ impl Atlas {
         );
     }
 
-    fn grow(
-        &mut self,
-        amount: usize,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        backend: wgpu::Backend,
-    ) {
-        if amount == 0 {
+    /// Reclaim a burst of temporary images without moving live entries.
+    /// Keep a small amount of slack to avoid resizing on adjacent grid rows.
+    pub fn trim(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+        let minimum = if self.backend == wgpu::Backend::Gl {
+            2
+        } else {
+            1
+        };
+        let used = self
+            .layers
+            .iter()
+            .rposition(|l| !l.is_empty())
+            .map_or(0, |i| i + 1)
+            .max(minimum);
+        let spare = self.layers.len().saturating_sub(used);
+        if spare < used || spare < 3 {
             return;
         }
+        self.layers.truncate(used);
+        self.resize(used, device, encoder);
+    }
 
+    fn resize(
+        &mut self,
+        amount_to_copy: usize,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
         // On the GL backend if layers.len() is a multiple of 6 we need to help wgpu figure out that this texture
         // is still a `GL_TEXTURE_2D_ARRAY` rather than `GL_TEXTURE_CUBE_MAP` or `GL_TEXTURE_CUBE_ARRAY`.
         // This will over-allocate some unused memory on GL, but it's better than not being able to
         // grow the atlas past multiples of 6!
         // https://github.com/gfx-rs/wgpu/blob/004e3efe84a320d9331371ed31fa50baa2414911/wgpu-hal/src/gles/mod.rs#L371
-        let depth_or_array_layers = match backend {
+        let depth_or_array_layers = match self.backend {
             wgpu::Backend::Gl if self.layers.len().is_multiple_of(6) => {
                 self.layers.len() as u32 + 1
             }
@@ -468,8 +486,6 @@ impl Atlas {
                 | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-
-        let amount_to_copy = self.layers.len() - amount;
 
         for (i, layer) in self.layers.iter_mut().take(amount_to_copy).enumerate() {
             if layer.is_empty() {

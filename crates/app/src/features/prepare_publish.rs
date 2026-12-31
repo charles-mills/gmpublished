@@ -5,7 +5,7 @@ mod state;
 mod update;
 mod view;
 
-use iced::{Subscription, time};
+use iced::Subscription;
 
 pub use effect::Effect;
 pub use message::Message;
@@ -19,18 +19,8 @@ pub use state::{OpenTarget, State, UpdateTarget};
 pub use update::{browser_rows_scrollable_id, update_at};
 pub use view::view;
 
-const SUBMIT_SPINNER_TICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(33);
-
 pub fn subscription(state: &State) -> Subscription<Message> {
-    let mut clocks = Vec::with_capacity(2);
-    if state.has_active_icon_animation() {
-        clocks.push(
-            time::every(crate::media::thumbnail_animation::ANIMATION_TICK_INTERVAL)
-                .map(Message::IconAnimationTick),
-        );
-    }
-    if state.submit_pending() {
-        clocks.push(time::every(SUBMIT_SPINNER_TICK_INTERVAL).map(Message::SubmitSpinnerTick));
-    }
-    Subscription::batch(clocks)
+    state
+        .playback_subscription()
+        .map(Message::IconAnimationTick)
 }

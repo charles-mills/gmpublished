@@ -11,13 +11,12 @@ pub fn view<'a, M: Clone + 'a>(
     ctx: ViewCtx<'a>,
     route: Route,
     blocker: &Blocker,
-    spinner_elapsed: f32,
     on_action: impl Fn(Action) -> M,
 ) -> Element<'a, M> {
     let i18n = ctx.i18n;
     let panel = match blocker {
         Blocker::SteamConnecting => RouteState::new(
-            Glyph::Spinner(spinner_elapsed),
+            Glyph::Spinner,
             Tone::Busy,
             i18n.tr("steam-connecting-title"),
         ),
@@ -53,11 +52,9 @@ pub fn view<'a, M: Clone + 'a>(
             i18n.tr("steam-missing-action"),
             on_action(Action::GetSteam),
         )),
-        Blocker::GameSearching => RouteState::new(
-            Glyph::Spinner(spinner_elapsed),
-            Tone::Busy,
-            i18n.tr("gmod-searching-title"),
-        ),
+        Blocker::GameSearching => {
+            RouteState::new(Glyph::Spinner, Tone::Busy, i18n.tr("gmod-searching-title"))
+        }
         Blocker::GameMissing { can_install } => {
             let panel = RouteState::new(
                 Glyph::Icon(assets::icons::folder_x()),

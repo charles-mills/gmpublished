@@ -619,6 +619,28 @@ mod tests {
     }
 
     #[test]
+    fn refresh_and_dismiss_cancel_dispatched_quick_queries() {
+        let mut state = State::default();
+        let first = state.edit_query("first".to_owned()).quick_request.unwrap();
+        let running = state.take_debounced_request(&first).unwrap();
+        assert!(!running.cancelled());
+        let query = state.quick_query_for_refresh().unwrap();
+        assert_eq!(query, "first");
+        let refreshed = state.edit_query(query).quick_request.unwrap();
+        assert!(running.cancelled());
+        assert_ne!(running.generation(), refreshed.generation());
+        assert!(!refreshed.cancelled());
+        let _ = state.dismiss(std::time::Instant::now());
+        assert!(refreshed.cancelled());
+        assert_eq!(state.quick_query_for_refresh(), None);
+        assert!(state.focus(std::time::Instant::now()));
+        let resumed = state.resume_interrupted_quick_query().unwrap();
+        assert_eq!(resumed.query(), "first");
+        assert!(!resumed.cancelled());
+        assert!(state.resume_interrupted_quick_query().is_none());
+    }
+
+    #[test]
     fn stale_quick_result_is_ignored() {
         let mut state = State::default();
         let first = state.edit_query("first".to_owned()).quick_request.unwrap();

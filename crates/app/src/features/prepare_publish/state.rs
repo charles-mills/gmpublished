@@ -35,7 +35,6 @@ use super::model::{
     WorkshopContentRequest, WorkshopSnapshotInventory, default_icon_path, publish_selected_preview,
 };
 use crate::generation::Generation;
-use crate::spinner_clock::SpinnerClock;
 
 mod content_selection;
 mod icon_state;
@@ -99,7 +98,7 @@ pub struct State {
     staged_description: Option<String>,
     ignored_patterns: Vec<IgnoredPattern>,
     ignore_pattern_input: String,
-    submit: SpinnerClock,
+    submit_pending: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -153,7 +152,7 @@ impl Default for State {
             staged_description: None,
             ignored_patterns: Vec::new(),
             ignore_pattern_input: String::new(),
-            submit: SpinnerClock::Idle,
+            submit_pending: false,
         }
     }
 }
@@ -429,6 +428,18 @@ impl State {
         self.last_icon_animation_tick = None;
     }
 
+    pub(super) fn playback_subscription(&self) -> iced::Subscription<Instant> {
+        if self.has_active_icon_animation()
+            && let Some(animation) = self.verified_icon().and_then(|v| v.animation.as_ref())
+        {
+            return crate::theme::motion::playback(
+                self.last_icon_animation_tick,
+                animation.remaining(),
+            );
+        }
+        iced::Subscription::none()
+    }
+
     pub(crate) fn has_active_icon_animation(&self) -> bool {
         self.window_focused
             && self.open
@@ -519,7 +530,7 @@ impl State {
     }
 
     pub(crate) const fn submit_pending(&self) -> bool {
-        self.submit.is_running()
+        self.submit_pending
     }
 
     /// Wait for verification to finish before reporting missing requirements.
@@ -594,10 +605,6 @@ impl State {
             && self.update_mode()
             && !self.submit_pending()
             && matches!(self.icon, Verification::Verified(_))
-    }
-
-    pub(crate) fn spinner_elapsed(&self) -> f32 {
-        self.submit.elapsed()
     }
 
     pub(super) fn open_target(

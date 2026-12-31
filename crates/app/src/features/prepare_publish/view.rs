@@ -543,7 +543,7 @@ fn submit_button<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Message>
         tokens.colors.text.into()
     };
     let content: Element<'a, Message> = if state.submit_pending() {
-        crate::widgets::spinner::spinner(&tokens, state.spinner_elapsed(), tokens.dims.icon_size_md)
+        crate::widgets::spinner::spinner(&tokens, tokens.dims.icon_size_md)
     } else {
         let label = if state.update_mode() {
             i18n.tr("prepare-publish-update-exclamation")

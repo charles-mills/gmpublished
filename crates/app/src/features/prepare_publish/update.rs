@@ -271,11 +271,11 @@ fn apply(state: &mut State, message: Message, now: Instant) -> Vec<Effect> {
             Vec::new()
         }
         Message::SubmitRequested => vec![Effect::SubmitContextRequested],
-        Message::PublishIconRequested => state
-            .begin_publish_icon_at(now)
-            .map_or_else(Vec::new, |request| {
+        Message::PublishIconRequested => {
+            state.begin_publish_icon().map_or_else(Vec::new, |request| {
                 vec![Effect::PublishIconSubmitRequested(request)]
-            }),
+            })
+        }
         Message::PublishIconSubmitCompleted(generation, result) => {
             let effects = if matches!(&result, Ok(result) if result.legal_agreement_required) {
                 vec![Effect::OpenUrlRequested(WORKSHOP_LEGAL_URL.to_owned())]
@@ -285,12 +285,8 @@ fn apply(state: &mut State, message: Message, now: Instant) -> Vec<Effect> {
             let _changed = state.apply_publish_icon_completion(generation, result);
             effects
         }
-        Message::SubmitSpinnerTick(now) => {
-            let _changed = state.tick_submit_spinner(now);
-            Vec::new()
-        }
         Message::SubmitContextLoaded(Ok(context)) => state
-            .begin_submit_at(context, now)
+            .begin_submit(context)
             .map_or_else(Vec::new, |request| {
                 vec![Effect::PublishSubmitRequested(request)]
             }),

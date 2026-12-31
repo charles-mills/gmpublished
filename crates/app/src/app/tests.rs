@@ -3573,3 +3573,48 @@ fn modeller_async_real_stage_quality_rebuild_and_cache_round_trip() {
     );
     assert!(app.state.features.model_preview.stage_model().is_some());
 }
+
+#[test]
+fn only_the_latest_quick_search_can_wait_for_a_busy_worker() {
+    use futures::{FutureExt, StreamExt};
+    let mut app = App::new_for_test();
+    let slot = app.quick_search_slot.clone().try_lock_owned().unwrap();
+    let first = seed_search_request(&mut app);
+    let task = app.replace_quick_task(app.search_quick_task(first));
+    let mut pending = iced_runtime::task::into_stream(task).unwrap();
+    assert!(pending.next().now_or_never().is_none());
+
+    let last = app
+        .state
+        .features
+        .search
+        .edit_query("beta".into())
+        .quick_request
+        .unwrap();
+    let latest = app.replace_quick_task(app.search_quick_task(last.clone()));
+    assert!(matches!(pending.next().now_or_never(), Some(None)));
+    drop(slot);
+    assert!(matches!(task_messages(latest).as_slice(),
+        [RootMessage::Search(search::Message::QuickSearchCompleted(key, Ok(_)))] if key == last.key()));
+    assert!(app.quick_search_slot.try_lock().is_ok());
+}
+
+#[test]
+fn occlusion_and_focus_can_change_independently() {
+    use iced::window::{Event, Id};
+    let mut app = App::new_for_test();
+    let id = Id::unique();
+    for (event, hidden, focused) in [
+        (Event::Occluded(true), true, true),
+        (Event::Unfocused, true, false),
+        (Event::Occluded(false), false, false),
+        (Event::Focused, false, true),
+    ] {
+        let _ = app.update(RootMessage::WindowEvent(id, event));
+        assert_eq!(app.activity.active(), focused && !hidden);
+        assert_eq!(
+            (app.activity.occluded, app.activity.focused),
+            (hidden, focused)
+        );
+    }
+}

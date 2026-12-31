@@ -39,6 +39,9 @@ pub enum Event {
     /// The user has requested for the window to close.
     CloseRequested,
 
+    /// The window became fully obscured or visible again.
+    Occluded(bool),
+
     /// A window was focused.
     Focused,
 

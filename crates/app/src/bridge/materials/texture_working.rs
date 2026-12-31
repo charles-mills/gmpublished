@@ -116,6 +116,7 @@ impl TextureWorkingRequest {
         drop(state);
         budget.changed.notify_all();
         Ok(TextureWorkingLease {
+            _reservation: crate::media::residency::TEXTURE_WORK.acquire(self.bytes as u64),
             budget: self.budget,
             bytes: self.bytes,
         })
@@ -123,6 +124,7 @@ impl TextureWorkingRequest {
 }
 
 pub(super) struct TextureWorkingLease {
+    _reservation: crate::media::residency::Lease,
     budget: Arc<TextureWorkingBudget>,
     bytes: usize,
 }

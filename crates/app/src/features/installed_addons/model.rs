@@ -328,8 +328,14 @@ impl GridRow for Row {
         self.card_thumbnail_inner(play_gifs_by_default)
     }
 
-    fn is_animating(&self, play_gifs_by_default: bool) -> bool {
-        self.holds_animation() && self.thumbnail_should_play(play_gifs_by_default)
+    fn frame_remaining(&self, play_gifs_by_default: bool) -> Option<std::time::Duration> {
+        match &self.thumbnail {
+            RowThumbnail::Ready {
+                animation: Some(animation),
+                ..
+            } if self.thumbnail_should_play(play_gifs_by_default) => Some(animation.remaining()),
+            _ => None,
+        }
     }
 
     fn advance_animation(

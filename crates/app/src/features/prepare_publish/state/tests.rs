@@ -603,19 +603,14 @@ fn reduced_motion_survives_opening_and_reopening_publish() {
 }
 
 #[test]
-fn spinner_ticks_only_while_a_submit_is_pending() {
+fn valid_submit_marks_the_request_pending() {
     let mut state = ready_new_submit_state();
-    let now = std::time::Instant::now();
-
-    assert!(!state.tick_submit_spinner(now));
-    assert_eq!(state.spinner_elapsed(), 0.0);
-
+    assert!(!state.submit_pending());
     let _envelope = state
         .begin_submit(submit_context())
         .expect("valid state should submit");
 
-    assert!(state.tick_submit_spinner(now + std::time::Duration::from_millis(500)));
-    assert!(state.spinner_elapsed() > 0.0);
+    assert!(state.submit_pending());
 }
 
 #[test]

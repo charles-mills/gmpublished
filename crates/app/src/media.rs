@@ -5,6 +5,7 @@ pub mod file_kind;
 pub mod file_preview_decode;
 pub mod pixel;
 pub mod preview_model;
+pub mod residency;
 pub mod size_analyzer_render;
 pub mod sounds;
 pub mod text;

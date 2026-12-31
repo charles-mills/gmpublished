@@ -76,7 +76,7 @@ impl GifPreviewFrame {
         Ok(Self {
             width,
             height,
-            rgba: rgba.into(),
+            rgba: crate::media::residency::PIXELS.pixels(rgba),
             delay: normalize_duration_delay(delay),
         })
     }

@@ -134,12 +134,7 @@ impl From<ArchiveDirectoryPath> for String {
 
 pub use gmpublished_backend::{GmaHeader, GmaMetadata};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GmaMetaEntry {
-    pub(crate) path: String,
-    pub(crate) size: u64,
-    pub(crate) crc32: u32,
-}
+pub use gmpublished_backend::FileSearchEntry as GmaMetaEntry;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GmaMeta {
