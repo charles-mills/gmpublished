@@ -75,7 +75,7 @@ pub struct UiSettings {
 impl Default for UiSettings {
     fn default() -> Self {
         Self {
-            play_gifs_by_default: true,
+            play_gifs_by_default: false,
             download_count_format: DownloadCountFormat::default(),
             theme_preset: ThemePreset::default(),
             density: UiDensity::default(),
@@ -410,7 +410,7 @@ mod tests {
                 "theme_preset": "dark",
             })),
             Some(UiSettings {
-                play_gifs_by_default: true,
+                play_gifs_by_default: false,
                 download_count_format: DownloadCountFormat::Space,
                 theme_preset: ThemePreset::Dark,
                 ..UiSettings::default()

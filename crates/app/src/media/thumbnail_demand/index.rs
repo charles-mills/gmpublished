@@ -262,8 +262,7 @@ impl DemandIndex {
             let blocked = self.active_jobs.contains_key(&entry.key)
                 || (entry.key.mode() == ThumbnailMode::Static
                     && self.active_jobs.keys().any(|active| {
-                        active.mode() == ThumbnailMode::Animated
-                            && active.source == entry.key.source
+                        active.mode() != ThumbnailMode::Static && active.source == entry.key.source
                     }));
             if blocked {
                 deferred.push(candidate);

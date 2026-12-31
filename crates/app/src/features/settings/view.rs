@@ -635,31 +635,6 @@ fn display_preferences<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Me
     ]
     .align_y(Center)
     .spacing(tokens.space(6.0));
-    let sample = container(
-        column![
-            text(i18n.tr("settings-display-sample-heading"))
-                .size(tokens.typography.title_sm)
-                .color(tokens.colors.text),
-            text(i18n.tr("settings-display-sample-body"))
-                .size(tokens.typography.body)
-                .color(tokens.colors.text),
-            text(i18n.tr("settings-display-sample-supporting"))
-                .size(tokens.typography.caption)
-                .color(tokens.colors.text_dim),
-            reset_display,
-        ]
-        .spacing(tokens.spacing.gap_sm),
-    )
-    .padding(tokens.spacing.pad_sm)
-    .width(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(Color::from(tokens.colors.surface).into()),
-        border: Border {
-            radius: tokens.radii.md.into(),
-            ..Border::default()
-        },
-        ..container::Style::default()
-    });
     column![
         text(i18n.tr("settings-display-heading"))
             .size(tokens.typography.title_sm)
@@ -688,7 +663,7 @@ fn display_preferences<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Me
                 .color(tokens.colors.text_dim),
         ]
         .spacing(tokens.spacing.gap_sm),
-        sample,
+        reset_display,
     ]
     .spacing(tokens.space(20.0))
     .width(Length::Fill)

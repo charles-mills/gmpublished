@@ -17,6 +17,13 @@ impl App {
             .map(RootMessage::ThumbnailDemand)
     }
 
+    pub(super) fn grid_thumbnail_demands(&mut self) -> Task<RootMessage> {
+        Task::batch([
+            self.my_workshop_thumbnail_demands(),
+            self.installed_addons_thumbnail_demands(),
+        ])
+    }
+
     pub(super) fn my_workshop_thumbnail_demands(&mut self) -> Task<RootMessage> {
         let _released = self
             .state
@@ -116,7 +123,8 @@ impl App {
             .map(RootMessage::ThumbnailDemand)
     }
 
-    /// Warm only items with cached metadata. Others are fetched when viewed.
+    // Speculate only on the first few cards. Never walk the whole library to
+    // fill the disk cache, and let an open grid schedule its own requests.
     pub(super) fn warm_library_kick_task(
         &mut self,
         snapshot: &LibrarySnapshot,
@@ -129,9 +137,13 @@ impl App {
             .thumbnails
             .scale_disk_cache_to_library(snapshot.addons.len());
 
+        if self.state.features.installed_addons.is_route_visible() {
+            return Task::none();
+        }
         let ids = snapshot
             .addons
             .iter()
+            .take(8)
             .filter_map(|addon| addon.workshop_id)
             .collect::<Vec<_>>();
         if ids.is_empty() {
@@ -175,7 +187,7 @@ impl App {
         &mut self,
         preview_urls: Vec<(crate::bridge::domain::PublishedFileId, String)>,
     ) -> Task<RootMessage> {
-        if preview_urls.is_empty() {
+        if preview_urls.is_empty() || self.state.features.installed_addons.is_route_visible() {
             return Task::none();
         }
         let demands = preview_urls

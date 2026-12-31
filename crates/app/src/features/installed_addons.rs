@@ -25,3 +25,25 @@ pub fn subscription(state: &State) -> Subscription<Message> {
         Subscription::none()
     }
 }
+
+#[cfg(test)]
+pub fn profile_grid(count: usize, autoplay: bool) -> State {
+    use crate::bridge::{domain::PublishedFileId, library::LibraryRefreshReason};
+    let mut state = State::default();
+    state.set_play_gifs_by_default(autoplay);
+    state.enter_route();
+    let rows = (0..count)
+        .map(|index| {
+            let id = PublishedFileId::fixture(index as u64 + 1);
+            let mut row = model::Row::for_test(&index.to_string(), "Fixture", Some(id));
+            row.apply_metadata_patch(&model::MetadataPatch::for_test(
+                id,
+                "Fixture",
+                Some(&format!("https://example.invalid/{index}")),
+            ));
+            row
+        })
+        .collect();
+    state.apply_snapshot(LibraryRefreshReason::Startup, Ok(rows));
+    state
+}

@@ -2,7 +2,7 @@ use std::{collections::HashMap, ops::Range, time::Instant};
 
 #[cfg(test)]
 use iced::Task;
-use iced::widget::{Space, column, container, mouse_area, row, scrollable, sensor};
+use iced::widget::{Space, column, container, mouse_area, row, scrollable, sensor, text};
 use iced::{Element, Length, Point, Rectangle, Size, Vector};
 
 mod reflow;
@@ -306,10 +306,6 @@ impl State {
     #[cfg(test)]
     fn visible_rows(&self) -> VisibleRowRange {
         self.visible_rows
-    }
-
-    pub(crate) fn available_width(&self) -> f32 {
-        self.content_width
     }
 
     pub(crate) fn items_len(&self) -> usize {
@@ -708,8 +704,27 @@ pub fn scrollable_id(key: &'static str) -> iced::widget::Id {
 
 /// Use a unique key per route so Iced fires `on_show` when switching
 /// between otherwise identical grid trees.
-pub fn view<'a>(state: &'a State, tokens: &Tokens, key: &'static str) -> Element<'a, Message> {
-    view_at(state, tokens, key, Instant::now())
+pub fn view<'a>(
+    state: &'a State,
+    tokens: &Tokens,
+    key: &'static str,
+    status: Option<String>,
+) -> Element<'a, Message> {
+    // Keep the scrollable at the same child index when a status appears or clears.
+    let mut notice = column![];
+    if let Some(label) = status {
+        notice = notice
+            .push(
+                text(label)
+                    .size(tokens.typography.body)
+                    .color(tokens.colors.text_dim),
+            )
+            .padding(iced::Padding::ZERO.bottom(tokens.spacing.gap));
+    }
+    column![notice, view_at(state, tokens, key, Instant::now())]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 fn view_at<'a>(

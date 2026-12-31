@@ -164,11 +164,17 @@ impl App {
             window::Event::Focused => {
                 self.state.set_window_focused(true);
                 // AppKit can reset the traffic-light frames while the window is in the background.
-                self.traffic_light_position_task(id)
+                Task::batch([
+                    self.traffic_light_position_task(id),
+                    self.grid_thumbnail_demands(),
+                ])
             }
             window::Event::Unfocused => {
                 self.state.set_window_focused(false);
-                self.release_preview_mouse_capture_task()
+                Task::batch([
+                    self.release_preview_mouse_capture_task(),
+                    self.grid_thumbnail_demands(),
+                ])
             }
             // Resize layout runs natively; an async reposition would arrive a frame late.
             window::Event::Closed

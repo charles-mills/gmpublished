@@ -83,21 +83,27 @@ pub struct RouteState<M> {
     glyph: Glyph,
     tone: Tone,
     title: String,
-    body: String,
+    body: Option<String>,
     detail: Option<String>,
     actions: Vec<Action<M>>,
 }
 
 impl<M> RouteState<M> {
-    pub fn new(glyph: Glyph, tone: Tone, title: String, body: String) -> Self {
+    pub fn new(glyph: Glyph, tone: Tone, title: String) -> Self {
         Self {
             glyph,
             tone,
             title,
-            body,
+            body: None,
             detail: None,
             actions: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn body(mut self, body: String) -> Self {
+        self.body = Some(body);
+        self
     }
 
     #[must_use]
@@ -150,15 +156,21 @@ pub fn view<'a, M: Clone + 'a>(state: RouteState<M>, ctx: ViewCtx<'a>) -> Elemen
             .font(theme::styles::inter_font(iced::font::Weight::Semibold))
             .color(Color::from(tokens.colors.text))
             .align_x(Center),
-        Space::new().height(Length::Fixed(tokens.spacing.gap_sm)),
-        text(body)
-            .size(tokens.typography.body_sm)
-            .color(Color::from(tokens.colors.text_dim))
-            .align_x(Center),
     ]
     .align_x(Alignment::Center)
     .width(Length::Fill)
     .max_width(PANEL_WIDTH * tokens.text_scale());
+
+    if let Some(body) = body {
+        panel = panel
+            .push(Space::new().height(Length::Fixed(tokens.spacing.gap_sm)))
+            .push(
+                text(body)
+                    .size(tokens.typography.body_sm)
+                    .color(tokens.colors.text_dim)
+                    .align_x(Center),
+            );
+    }
 
     if let Some(detail) = detail {
         panel = panel

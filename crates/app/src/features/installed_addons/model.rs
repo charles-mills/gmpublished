@@ -10,7 +10,9 @@ use crate::bridge::{
 use crate::features::context_menu;
 use crate::format::DownloadCountFormatter;
 use crate::generation::Generation;
-use crate::media::{thumbnail_animation, thumbnail_demand, thumbnail_worker::ThumbnailInput};
+#[cfg(test)]
+use crate::media::thumbnail_animation;
+use crate::media::{thumbnail_demand, thumbnail_worker::ThumbnailInput};
 use crate::widgets::{
     addon_card, addon_grid,
     grid_rows::{self, GridRow},
@@ -68,7 +70,9 @@ impl Row {
             RowThumbnail::Loading => addon_card::Thumbnail::Loading,
             RowThumbnail::Dead => addon_card::Thumbnail::Dead,
             RowThumbnail::Placeholder(handle) => addon_card::Thumbnail::Placeholder(handle.clone()),
-            RowThumbnail::Ready { still, animation } => {
+            RowThumbnail::Ready {
+                still, animation, ..
+            } => {
                 let handle = match animation {
                     Some(animation) if self.thumbnail_should_play(play_gifs_by_default) => {
                         animation.current_handle().clone()
@@ -207,32 +211,16 @@ impl Row {
             return false;
         }
 
-        match &delivery.result {
-            thumbnail_demand::DeliveryResult::Ready(ready) => {
-                self.thumbnail = RowThumbnail::Ready {
-                    still: ready.handle().clone(),
-                    animation: thumbnail_animation::Playback::from_ready(ready),
-                };
-            }
-            thumbnail_demand::DeliveryResult::Placeholder(placeholder) => {
-                // Only paint over a still-loading row; a placeholder that races
-                // in after the real image must not replace it.
-                if matches!(self.thumbnail, RowThumbnail::Loading) {
-                    self.thumbnail = RowThumbnail::Placeholder(placeholder.handle().clone());
-                } else {
-                    return false;
-                }
-            }
-            thumbnail_demand::DeliveryResult::Failed { .. } => {
-                self.thumbnail = RowThumbnail::Dead;
-            }
-        }
-        true
+        self.thumbnail.apply(&delivery.result)
     }
 
     #[cfg(test)]
     pub(super) fn has_active_animation(&self, play_gifs_by_default: bool) -> bool {
         self.holds_animation() && self.thumbnail_should_play(play_gifs_by_default)
+    }
+
+    pub(super) fn may_need_playback(&self) -> bool {
+        self.thumbnail.needs_pixels(true)
     }
 
     pub(super) fn holds_animation(&self) -> bool {
@@ -306,6 +294,7 @@ impl Row {
     pub(crate) fn with_ready_animation_for_test(mut self) -> Self {
         self.thumbnail = RowThumbnail::Ready {
             still: image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            deferred: false,
             animation: Some(thumbnail_animation::Playback::for_test()),
         };
         self
@@ -351,14 +340,18 @@ impl GridRow for Row {
         self.advance_animation_inner(elapsed, play_gifs_by_default)
     }
 
+    fn release_animation(&mut self, autoplay: Option<bool>) -> bool {
+        !autoplay.is_some_and(|enabled| self.thumbnail_should_play(enabled))
+            && self.thumbnail.release_animation()
+    }
+
     fn thumbnail_demand(
         &self,
         priority: thumbnail_demand::Priority,
+        autoplay: Option<bool>,
     ) -> Option<thumbnail_demand::Demand> {
-        if !matches!(
-            self.thumbnail,
-            RowThumbnail::Loading | RowThumbnail::Placeholder(_)
-        ) {
+        let play = autoplay.is_some_and(|enabled| self.thumbnail_should_play(enabled));
+        if !self.thumbnail.needs_pixels(play) {
             return None;
         }
         let preview_url = self.preview_url.as_deref()?.trim();
@@ -371,7 +364,10 @@ impl GridRow for Row {
             input: ThumbnailInput::from_url(preview_url),
             logical_max_edge: ADDON_THUMBNAIL_MAX_EDGE,
             priority,
-            capabilities: thumbnail_demand::DemandCapabilities::SURFACE,
+            capabilities: thumbnail_demand::DemandCapabilities::grid(
+                play,
+                matches!(self.thumbnail, RowThumbnail::Loading),
+            ),
         })
     }
 
@@ -551,7 +547,7 @@ mod tests {
         ));
         assert!(matches!(row.thumbnail, RowThumbnail::Placeholder(_)));
         assert!(
-            row.thumbnail_demand(thumbnail_demand::Priority::VisibleRow)
+            row.thumbnail_demand(thumbnail_demand::Priority::VisibleRow, Some(false))
                 .is_some()
         );
 
@@ -677,6 +673,7 @@ mod tests {
             0..2,
             Generation::from_raw(7),
             thumbnail_owner(),
+            Some(false),
         );
 
         assert_eq!(set.owner, thumbnail_owner());

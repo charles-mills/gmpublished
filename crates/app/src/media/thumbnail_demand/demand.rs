@@ -38,8 +38,8 @@ pub fn prefetch_ranges(visible: Range<usize>, total: usize) -> (Range<usize>, Ra
         return (0..0, 0..0);
     }
 
-    let before_len = visible_len.max(4);
-    let after_len = visible_len.saturating_mul(2).max(4);
+    let before_len = visible_len.div_ceil(3).max(2);
+    let after_len = visible_len.saturating_sub(before_len).max(3);
     (
         start.saturating_sub(before_len)..start,
         end..end.saturating_add(after_len).min(total),
@@ -157,6 +157,18 @@ impl DemandCapabilities {
         supersedes_cache_only: false,
     };
 
+    pub const fn grid(play: bool, loading: bool) -> Self {
+        Self {
+            placeholders: loading,
+            mode: if play {
+                ThumbnailMode::GridPlayback
+            } else {
+                ThumbnailMode::Poster
+            },
+            ..Self::SURFACE
+        }
+    }
+
     /// Static visual analysis: first frame only, no placeholder, and queued
     /// cache-only work for the same identity yields to it.
     pub const STATIC_ANALYSIS: Self = Self {
@@ -174,7 +186,7 @@ impl DemandCapabilities {
         supersedes_cache_only: false,
     };
 
-    pub(super) const fn mode(self) -> ThumbnailMode {
+    pub const fn mode(self) -> ThumbnailMode {
         self.mode
     }
 
@@ -285,17 +297,17 @@ mod tests {
 
     #[test]
     fn prefetch_ranges_expand_middle_visible_window() {
-        assert_eq!(prefetch_ranges(20..30, 100), (10..20, 30..50));
+        assert_eq!(prefetch_ranges(20..30, 100), (16..20, 30..36));
     }
 
     #[test]
     fn prefetch_ranges_clamp_at_start() {
-        assert_eq!(prefetch_ranges(0..5, 100), (0..0, 5..15));
+        assert_eq!(prefetch_ranges(0..5, 100), (0..0, 5..8));
     }
 
     #[test]
     fn prefetch_ranges_clamp_at_end() {
-        assert_eq!(prefetch_ranges(95..100, 100), (90..95, 100..100));
+        assert_eq!(prefetch_ranges(95..100, 100), (93..95, 100..100));
     }
 
     #[test]

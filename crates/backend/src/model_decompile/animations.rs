@@ -30,6 +30,20 @@ pub(super) mod preview;
 
 const MAX_POSES: usize = 2_000_000;
 
+fn quaternion_dot(a: [f32; 4], b: [f32; 4]) -> f32 {
+    a.into_iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+/// q and -q represent the same rotation. Choose the sign nearest the reference
+/// so interpolation follows the short arc. Preserve the first key as written.
+pub(super) fn align_quaternion(q: [f32; 4], reference: Option<[f32; 4]>) -> [f32; 4] {
+    if reference.is_some_and(|r| quaternion_dot(r, q) < 0.0) {
+        q.map(|value| -value)
+    } else {
+        q
+    }
+}
+
 pub(super) struct Animation {
     fps: f32,
     flags: u32,

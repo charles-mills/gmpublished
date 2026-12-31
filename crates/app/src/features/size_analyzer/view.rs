@@ -59,6 +59,9 @@ pub fn view<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Message> {
 
 fn treemap_surface<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Message> {
     let tokens = *ctx.tokens;
+    if matches!(state.load_status(), LoadStatus::Empty) {
+        return empty_surface(ctx);
+    }
     let mut layers = stack![base_surface(state, ctx)]
         .width(Length::Fill)
         .height(Length::Fill);
@@ -76,9 +79,7 @@ fn treemap_surface<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Messag
         layers = layers.push(loading_overlay(ctx));
     }
 
-    if matches!(state.load_status(), LoadStatus::Empty) {
-        layers = layers.push(empty_overlay(ctx));
-    } else if matches!(state.load_status(), LoadStatus::Error(_)) {
+    if matches!(state.load_status(), LoadStatus::Error(_)) {
         layers = layers.push(error_overlay(state, ctx));
     }
 
@@ -648,21 +649,17 @@ fn loading_overlay(ctx: ViewCtx<'_>) -> Element<'_, Message> {
         .into()
 }
 
-fn empty_overlay(ctx: ViewCtx<'_>) -> Element<'_, Message> {
-    let tokens = *ctx.tokens;
-    container(crate::widgets::route_state::view(
-        crate::widgets::route_state::RouteState::new(
-            crate::widgets::route_state::Glyph::Icon(assets::icons::package_open()),
-            crate::widgets::route_state::Tone::Quiet,
+fn empty_surface(ctx: ViewCtx<'_>) -> Element<'_, Message> {
+    use crate::widgets::route_state::{self, Glyph, RouteState, Tone};
+
+    route_state::view(
+        RouteState::new(
+            Glyph::Icon(assets::icons::package_open()),
+            Tone::Quiet,
             ctx.i18n.tr("size-analyzer-empty-title"),
-            ctx.i18n.tr("size-analyzer-empty-body"),
         ),
         ctx,
-    ))
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .style(move |_| theme::styles::surface(&tokens))
-    .into()
+    )
 }
 
 fn error_overlay<'a>(state: &State, ctx: ViewCtx<'a>) -> Element<'a, Message> {
@@ -695,8 +692,7 @@ fn empty_surface_text(state: &State, i18n: &I18n) -> String {
     match state.load_status() {
         LoadStatus::Idle | LoadStatus::WaitingForViewport => i18n.tr("size-analyzer-waiting"),
         LoadStatus::Loading => i18n.tr("size-analyzer-loading"),
-        LoadStatus::Ready => String::new(),
-        LoadStatus::Empty => i18n.tr("size-analyzer-empty"),
+        LoadStatus::Ready | LoadStatus::Empty => String::new(),
         LoadStatus::Error(error) => i18n.trn(
             "size-analyzer-error",
             &[("error", Arg::Text(translated_error(i18n, error).as_str()))],

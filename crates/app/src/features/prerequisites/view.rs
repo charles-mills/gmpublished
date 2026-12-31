@@ -20,7 +20,6 @@ pub fn view<'a, M: Clone + 'a>(
             Glyph::Spinner(spinner_elapsed),
             Tone::Busy,
             i18n.tr("steam-connecting-title"),
-            i18n.tr("steam-connecting-body"),
         ),
         Blocker::SteamNotRunning { retrying } => {
             let retry = PanelAction::secondary(
@@ -31,23 +30,24 @@ pub fn view<'a, M: Clone + 'a>(
                 }),
                 on_action(Action::RetrySteam),
             );
-            RouteState::new(
-                Glyph::Icon(assets::icons::cloud_off()),
-                Tone::Warn,
-                i18n.tr(steam_offline_title_key(route)),
-                i18n.tr(steam_offline_body_key(route)),
-            )
-            .action(PanelAction::primary(
-                i18n.tr("steam-offline-start"),
-                on_action(Action::StartSteam),
-            ))
-            .action(if *retrying { retry.disabled() } else { retry })
+            let glyph = Glyph::Icon(assets::icons::cloud_off());
+            let panel = if route == Route::Downloader {
+                RouteState::new(glyph, Tone::Warn, i18n.tr("steam-offline-title-downloads"))
+                    .body(i18n.tr("steam-offline-body-downloads"))
+            } else {
+                RouteState::new(glyph, Tone::Warn, i18n.tr("steam-offline-title"))
+            };
+            panel
+                .action(PanelAction::primary(
+                    i18n.tr("steam-offline-start"),
+                    on_action(Action::StartSteam),
+                ))
+                .action(if *retrying { retry.disabled() } else { retry })
         }
         Blocker::SteamNotInstalled => RouteState::new(
             Glyph::Icon(assets::icons::cloud_off()),
             Tone::Warn,
             i18n.tr("steam-missing-title"),
-            i18n.tr("steam-missing-body"),
         )
         .action(PanelAction::primary(
             i18n.tr("steam-missing-action"),
@@ -57,14 +57,12 @@ pub fn view<'a, M: Clone + 'a>(
             Glyph::Spinner(spinner_elapsed),
             Tone::Busy,
             i18n.tr("gmod-searching-title"),
-            i18n.tr("gmod-searching-body"),
         ),
         Blocker::GameMissing { can_install } => {
             let panel = RouteState::new(
                 Glyph::Icon(assets::icons::folder_x()),
                 Tone::Warn,
                 i18n.tr("gmod-missing-title"),
-                i18n.tr(gmod_missing_body_key(route)),
             );
             // Without a live client `steam://install/4000` goes nowhere, so
             // locating an existing copy becomes the primary action instead.
@@ -89,8 +87,8 @@ pub fn view<'a, M: Clone + 'a>(
             Glyph::Icon(assets::icons::folder_x()),
             Tone::Warn,
             i18n.tr("gmod-broken-title"),
-            i18n.tr("gmod-broken-body"),
         )
+        .body(i18n.tr("gmod-broken-body"))
         .detail(path.display().to_string())
         .action(PanelAction::primary(
             i18n.tr("gmod-missing-locate"),
@@ -103,25 +101,4 @@ pub fn view<'a, M: Clone + 'a>(
     };
 
     route_state::view(panel, ctx)
-}
-
-const fn steam_offline_title_key(route: Route) -> &'static str {
-    match route {
-        Route::Downloader => "steam-offline-title-downloads",
-        _ => "steam-offline-title",
-    }
-}
-
-const fn steam_offline_body_key(route: Route) -> &'static str {
-    match route {
-        Route::Downloader => "steam-offline-body-downloads",
-        _ => "steam-offline-body-workshop",
-    }
-}
-
-const fn gmod_missing_body_key(route: Route) -> &'static str {
-    match route {
-        Route::SizeAnalyzer => "gmod-missing-body-size",
-        _ => "gmod-missing-body-addons",
-    }
 }

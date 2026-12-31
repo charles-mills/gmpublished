@@ -189,15 +189,47 @@ fn destination_overlay_layers_over_preview_and_closes_first() {
 }
 
 #[test]
+fn library_grids_use_the_full_page_without_a_status_line() {
+    let app = App::new_for_test();
+    let ctx = crate::theme::ViewCtx::new(&app.state.tokens, &app.state.i18n);
+    let workshop = my_workshop::State::default();
+    let installed = installed_addons::State::default();
+    for (key, page) in [
+        (
+            my_workshop::GRID_KEY,
+            my_workshop::view(&workshop, ctx).map(RootMessage::MyWorkshop),
+        ),
+        (
+            installed_addons::GRID_KEY,
+            installed_addons::view(&installed, ctx).map(RootMessage::InstalledAddons),
+        ),
+    ] {
+        let size = Size::new(640.0, 480.0);
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, page);
+        let grid = ui.find(iced_test::selector::id(key)).unwrap();
+        assert_eq!(grid.bounds(), iced::Rectangle::with_size(size), "{key}");
+    }
+}
+
+#[test]
 fn empty_workshop_publish_button_opens_a_new_addon_in_the_full_app() {
-    for (width, grid_width) in [(600.0, 480), (1280.0, 1160)] {
+    let capture = std::env::var_os("GMPUBLISHED_UI_CAPTURE_DIR").is_some();
+    for width in [600.0, 1280.0] {
         let mut app = App::new_for_test();
+        let size = Size::new(width, 720.0);
+        let screenshot = |name: &str, app: &App| {
+            crate::test_support::capture_ui_surface_at_scale(
+                &format!("{name}-{width}"),
+                size,
+                1.0,
+                &iced::Theme::Dark,
+                app.view(),
+            );
+        };
+        let _ = app.update(RootMessage::LayoutObserved(size));
         let _ = app.update(RootMessage::BackendEvent(
             BackendRuntimeEvent::SteamConnected,
         ));
-        let _ = app.update(RootMessage::MyWorkshop(my_workshop::Message::Grid(
-            crate::widgets::addon_grid::Message::ViewportResized(grid_width, 500),
-        )));
         let _ = app.update(RootMessage::MyWorkshop(
             my_workshop::Message::PageCompleted(
                 Generation::from_raw(1),
@@ -211,11 +243,10 @@ fn empty_workshop_publish_button_opens_a_new_addon_in_the_full_app() {
         ));
         assert!(app.state.features.my_workshop.is_loaded_and_empty());
 
-        let mut ui = iced_test::Simulator::with_size(
-            iced::Settings::default(),
-            Size::new(width, 720.0),
-            app.view(),
-        );
+        if capture {
+            screenshot("empty-workshop", &app);
+        }
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view());
         ui.find(app.state.i18n.tr("my-workshop-empty-title").as_str())
             .unwrap();
         ui.click(app.state.i18n.tr("publish-new").as_str()).unwrap();
@@ -241,6 +272,12 @@ fn empty_workshop_publish_button_opens_a_new_addon_in_the_full_app() {
             Some(modal_stack::ActiveModal::PreparePublish)
         );
         assert!(app.state.features.prepare_publish.open());
+        if capture {
+            let _ = app.update(RootMessage::AnimationTick(
+                Instant::now() + Duration::from_secs(1),
+            ));
+            screenshot("new-publish", &app);
+        }
     }
 }
 

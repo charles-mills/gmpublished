@@ -1,11 +1,10 @@
-use iced::widget::{Space, button, column, row, text};
-use iced::{Color, Element, Length};
+use iced::Element;
 
 use crate::assets;
 use crate::i18n::{Arg, I18n, translated_error};
 use crate::theme::ViewCtx;
 use crate::widgets::addon_grid;
-use crate::widgets::route_state::{self, Glyph, RouteState, Tone};
+use crate::widgets::route_state::{self, Action, Glyph, RouteState, Tone};
 
 use super::state::PageStatus;
 use super::{Message, State};
@@ -13,57 +12,25 @@ use super::{Message, State};
 pub const GRID_KEY: &str = "my-workshop-grid";
 
 pub fn view<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Message> {
-    let tokens = *ctx.tokens;
-    let title = text(ctx.i18n.tr("my-workshop"))
-        .size(tokens.typography.title_lg)
-        .font(crate::theme::styles::inter_font(
-            iced::font::Weight::Semibold,
-        ));
-    let publish = button(text(ctx.i18n.tr("publish-new")).size(tokens.typography.body))
-        .padding([tokens.spacing.pad_control_y, tokens.spacing.pad_control_x])
-        .on_press(Message::Grid(addon_grid::Message::CardClicked(
-            super::model::PUBLISH_NEW_ROW_ID.into(),
-        )))
-        .style(move |_, status| crate::theme::styles::action_button(&tokens, status));
-    let heading: Element<'a, Message> =
-        if state.grid().available_width() >= 640.0 * tokens.text_scale() {
-            row![title, Space::new().width(Length::Fill), publish]
-                .align_y(iced::Center)
-                .width(Length::Fill)
-                .into()
-        } else {
-            column![title, publish]
-                .spacing(tokens.spacing.gap_sm)
-                .into()
-        };
-    let mut header = column![heading].spacing(tokens.spacing.gap_sm);
-    if let Some(status) =
-        status_line(state, ctx.i18n).or_else(|| partial_count_line(state, ctx.i18n))
-    {
-        header = header.push(
-            text(status)
-                .size(tokens.typography.body)
-                .color(Color::from(tokens.colors.text_dim)),
-        );
-    }
-    let content = if state.is_loaded_and_empty() {
-        route_state::view(
+    if state.is_loaded_and_empty() {
+        return route_state::view(
             RouteState::new(
                 Glyph::Icon(assets::icons::package_open()),
                 Tone::Quiet,
                 ctx.i18n.tr("my-workshop-empty-title"),
-                ctx.i18n.tr("my-workshop-empty-body"),
-            ),
+            )
+            .action(Action::primary(
+                ctx.i18n.tr("publish-new"),
+                Message::Grid(addon_grid::Message::CardClicked(
+                    super::model::PUBLISH_NEW_ROW_ID.into(),
+                )),
+            )),
             ctx,
-        )
-    } else {
-        addon_grid::view(state.grid(), ctx.tokens, GRID_KEY).map(Message::Grid)
-    };
-    column![header, content]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .spacing(tokens.spacing.gap)
-        .into()
+        );
+    }
+
+    let status = status_line(state, ctx.i18n).or_else(|| partial_count_line(state, ctx.i18n));
+    addon_grid::view(state.grid(), ctx.tokens, GRID_KEY, status).map(Message::Grid)
 }
 
 fn partial_count_line(state: &State, i18n: &I18n) -> Option<String> {

@@ -129,15 +129,14 @@ fn pane<'a>(
 ) -> Element<'a, Message> {
     let tokens = *ctx.tokens;
     let i18n = ctx.i18n;
-    let title = state
+    let title_widget = state
         .source
-        .as_ref()
-        .and_then(|path| path.file_name())
+        .as_deref()
+        .and_then(std::path::Path::file_name)
         .map_or_else(
-            || i18n.tr("models"),
-            |name| name.to_string_lossy().into_owned(),
+            || iced::widget::Space::new().width(Length::Fill).into(),
+            |name| title::view(name.to_string_lossy().into_owned(), ctx),
         );
-    let title_widget = title::view(title, ctx);
     let header = row![
         title_widget,
         button(text(i18n.tr("models-import-action")).size(tokens.typography.body_sm))

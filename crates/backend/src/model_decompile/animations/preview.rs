@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, sync::atomic::AtomicBool};
 use mdlc::bone_math::{self, Matrix3x4};
 use vformats::mdl::{Mdl, VvdVertex};
 
-use super::{DecompileError, MAX_POSES, Reader, decode, invalid};
+use super::{DecompileError, MAX_POSES, Reader, align_quaternion, decode, invalid, quaternion_dot};
 
 #[path = "preview_blend.rs"]
 mod pose_blend;
@@ -109,16 +109,12 @@ impl ModelAnimationPreview {
                 .zip(&frames[second])
                 .enumerate()
                 .map(|(bone, (a, b))| {
-                    let mut rotation = blend(a.rotation, b.rotation, fraction);
-                    if self.alignments[bone].is_some_and(|alignment| dot(alignment, rotation) < 0.0)
-                    {
-                        rotation = rotation.map(|value| -value);
-                    }
+                    let rotation = blend(a.rotation, b.rotation, fraction);
                     Pose {
                         position: std::array::from_fn(|axis| {
                             a.position[axis] + (b.position[axis] - a.position[axis]) * fraction
                         }),
-                        rotation,
+                        rotation: align_quaternion(rotation, self.alignments[bone]),
                     }
                 })
                 .collect(),
@@ -205,10 +201,7 @@ impl ModelAnimationPreview {
                 let sampled = pose.position[axis];
                 bone.position[axis] + (sampled - bone.position[axis]) * weight
             });
-            let mut sampled = pose.rotation;
-            if self.alignments[index].is_some_and(|alignment| dot(alignment, sampled) < 0.0) {
-                sampled = sampled.map(|value| -value);
-            }
+            let sampled = align_quaternion(pose.rotation, self.alignments[index]);
             let rotation = if weight <= 0.0 {
                 bone.quaternion
             } else {
@@ -258,17 +251,15 @@ fn blend(a: [f32; 4], b: [f32; 4], fraction: f32) -> [f32; 4] {
     blend_aligned(a, b, fraction, true)
 }
 
-fn blend_aligned(a: [f32; 4], mut b: [f32; 4], fraction: f32, align: bool) -> [f32; 4] {
-    if align && dot(a, b) < 0.0 {
-        b = b.map(|value| -value);
-    }
+fn blend_aligned(a: [f32; 4], b: [f32; 4], fraction: f32, align: bool) -> [f32; 4] {
+    let b = align_quaternion(b, align.then_some(a));
     bone_math::quaternion_normalize(std::array::from_fn(|axis| {
         a[axis] + (b[axis] - a[axis]) * fraction
     }))
 }
 
 fn slerp(a: [f32; 4], mut b: [f32; 4], fraction: f32, align: bool) -> [f32; 4] {
-    let mut cosine = dot(a, b);
+    let mut cosine = quaternion_dot(a, b);
     if align && cosine < 0.0 {
         b = b.map(|value| -value);
         cosine = -cosine;
@@ -292,10 +283,6 @@ fn slerp(a: [f32; 4], mut b: [f32; 4], fraction: f32, align: bool) -> [f32; 4] {
         (1.0 - fraction, fraction)
     };
     std::array::from_fn(|axis| a[axis] * left + b[axis] * right)
-}
-
-fn dot(a: [f32; 4], b: [f32; 4]) -> f32 {
-    a.into_iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
 fn skin_vertex(vertex: &VvdVertex, matrices: &[Matrix3x4]) -> Option<AnimatedVertex> {
@@ -682,7 +669,7 @@ fn bone_order(model: &Mdl) -> Result<Vec<usize>, DecompileError> {
                 .chain(&bone.quaternion)
                 .chain(bone.pose_to_bone.iter().flatten())
                 .all(|value| value.is_finite())
-            || dot(bone.quaternion, bone.quaternion) < 0.5
+            || quaternion_dot(bone.quaternion, bone.quaternion) < 0.5
         {
             return Err(invalid("Invalid animation bind transform"));
         }

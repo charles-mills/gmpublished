@@ -734,7 +734,7 @@ mod tests {
 
         assert_eq!(
             ids,
-            [11, 12, 13, 7, 8, 9, 10, 14, 15, 16, 17, 18, 19]
+            [11, 12, 13, 9, 10, 14, 15, 16]
                 .into_iter()
                 .map(PublishedFileId::fixture)
                 .collect::<Vec<_>>()
@@ -757,7 +757,7 @@ mod tests {
         assert!(completion.changed);
 
         let demands = state.thumbnail_demands(viewport_height);
-        assert_eq!(demands.demands.len(), 13);
+        assert_eq!(demands.demands.len(), 8);
         assert_eq!(
             demands
                 .demands
@@ -768,16 +768,11 @@ mod tests {
                 Some(10),
                 Some(11),
                 Some(12),
-                Some(6),
-                Some(7),
                 Some(8),
                 Some(9),
                 Some(13),
                 Some(14),
-                Some(15),
-                Some(16),
-                Some(17),
-                Some(18)
+                Some(15)
             ]
         );
         assert!(

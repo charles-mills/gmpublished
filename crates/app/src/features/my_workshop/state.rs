@@ -145,6 +145,12 @@ impl State {
         let Some(index) = self.pane.index_of_str(row_key) else {
             return false;
         };
+        if !self
+            .pane
+            .accepts_delivery(&self.rows, index, self.route_visible, delivery)
+        {
+            return false;
+        }
         let Some(row) = self.rows.get_mut(index) else {
             return false;
         };
@@ -161,7 +167,8 @@ impl State {
     }
 
     pub(crate) fn release_offscreen_thumbnails(&mut self) -> bool {
-        self.pane.release_offscreen_thumbnails(&mut self.rows)
+        self.pane
+            .release_offscreen_thumbnails(&mut self.rows, self.route_visible)
     }
 
     pub(crate) fn has_active_animations(&self) -> bool {
@@ -381,14 +388,16 @@ impl State {
         changed
     }
 
-    pub(super) fn tick_visible_card_motion(&mut self, now: Instant) {
+    pub(super) fn tick_visible_card_motion(&mut self, now: Instant) -> bool {
+        let mut changed = false;
         if self.route_visible {
             for message in self.pane.grid_mut().tick_visible_card_motion(now) {
                 if let addon_grid::Message::CardHoverChanged(id, hovered) = message {
-                    self.set_card_hovered(&id, hovered);
+                    changed |= self.set_card_hovered(&id, hovered);
                 }
             }
         }
+        changed
     }
 
     pub(super) fn tick_visible_animations(&mut self, now: Instant) -> bool {
@@ -476,8 +485,11 @@ impl State {
         let Some(row) = self.rows.get_mut(index) else {
             return false;
         };
-        if !row.set_thumbnail_play_requested(hovered) || !row.holds_animation() {
+        if !row.set_thumbnail_play_requested(hovered) || self.pane.play_gifs_by_default() {
             return false;
+        }
+        if !row.holds_animation() {
+            return row.may_need_playback();
         }
         let thumbnail = row.card_thumbnail(self.pane.play_gifs_by_default());
         // Grid item 0 is the publish-new lead card; rows start at 1.
@@ -485,7 +497,7 @@ impl State {
             .pane
             .grid_mut()
             .update_item_thumbnail(index + 1, row.id(), thumbnail);
-        true
+        !hovered
     }
 
     pub(super) fn reconcile_visible_counts(&mut self) -> bool {

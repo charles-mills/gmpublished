@@ -52,8 +52,53 @@ pub enum RowThumbnail {
     Dead,
     Ready {
         still: iced::widget::image::Handle,
+        deferred: bool,
         animation: Option<crate::media::thumbnail_animation::Playback>,
     },
+}
+
+impl RowThumbnail {
+    pub fn needs_pixels(&self, play: bool) -> bool {
+        matches!(self, Self::Loading | Self::Placeholder(_))
+            || (play && matches!(self, Self::Ready { deferred: true, .. }))
+    }
+    pub fn apply(&mut self, result: &thumbnail_demand::DeliveryResult) -> bool {
+        use thumbnail_demand::DeliveryResult;
+        *self = match result {
+            DeliveryResult::Ready(ready) => Self::Ready {
+                still: ready.handle().clone(),
+                deferred: ready.deferred,
+                animation: crate::media::thumbnail_animation::Playback::from_ready(ready),
+            },
+            DeliveryResult::Placeholder(placeholder) if matches!(self, Self::Loading) => {
+                Self::Placeholder(placeholder.handle().clone())
+            }
+            DeliveryResult::Placeholder(_) => return false,
+            DeliveryResult::Failed { .. } => {
+                // An unsuccessful playback upgrade must leave the still visible.
+                if let Self::Ready { deferred, .. } = self {
+                    *deferred = false;
+                    return false;
+                }
+                Self::Dead
+            }
+        };
+        true
+    }
+
+    pub fn release_animation(&mut self) -> bool {
+        if let Self::Ready {
+            animation,
+            deferred,
+            ..
+        } = self
+            && animation.take().is_some()
+        {
+            *deferred = true;
+            return true;
+        }
+        false
+    }
 }
 
 pub trait GridRow {
@@ -78,9 +123,11 @@ pub trait GridRow {
     fn thumbnail_demand(
         &self,
         priority: thumbnail_demand::Priority,
+        autoplay: Option<bool>,
     ) -> Option<thumbnail_demand::Demand>;
 
     fn invalidate_ready_thumbnail(&mut self) -> bool;
+    fn release_animation(&mut self, autoplay: Option<bool>) -> bool;
 }
 
 pub fn thumbnail_demands<R: GridRow>(
@@ -88,23 +135,30 @@ pub fn thumbnail_demands<R: GridRow>(
     visible_range: Range<usize>,
     generation: Generation,
     owner: thumbnail_demand::Owner,
+    autoplay: Option<bool>,
 ) -> thumbnail_demand::DemandSet {
     let visible_range = visible_range.start.min(rows.len())..visible_range.end.min(rows.len());
     let (prefetch_before, prefetch_after) =
         thumbnail_demand::prefetch_ranges(visible_range.clone(), rows.len());
-    let demands =
-        thumbnail_demands_for_range(rows, visible_range, thumbnail_demand::Priority::VisibleRow)
-            .chain(thumbnail_demands_for_range(
-                rows,
-                prefetch_before,
-                thumbnail_demand::Priority::Prefetch,
-            ))
-            .chain(thumbnail_demands_for_range(
-                rows,
-                prefetch_after,
-                thumbnail_demand::Priority::Prefetch,
-            ))
-            .collect();
+    let demands = thumbnail_demands_for_range(
+        rows,
+        visible_range,
+        thumbnail_demand::Priority::VisibleRow,
+        autoplay,
+    )
+    .chain(thumbnail_demands_for_range(
+        rows,
+        prefetch_before,
+        thumbnail_demand::Priority::Prefetch,
+        None,
+    ))
+    .chain(thumbnail_demands_for_range(
+        rows,
+        prefetch_after,
+        thumbnail_demand::Priority::Prefetch,
+        None,
+    ))
+    .collect();
 
     thumbnail_demand::DemandSet {
         owner,
@@ -118,28 +172,12 @@ fn thumbnail_demands_for_range<R: GridRow>(
     rows: &[R],
     range: Range<usize>,
     priority: thumbnail_demand::Priority,
+    autoplay: Option<bool>,
 ) -> impl Iterator<Item = thumbnail_demand::Demand> + '_ {
     rows.get(range)
         .unwrap_or_default()
         .iter()
-        .filter_map(move |row| row.thumbnail_demand(priority))
-}
-
-pub fn release_offscreen_thumbnails<R: GridRow>(
-    rows: &mut [R],
-    visible_range: Range<usize>,
-) -> Vec<usize> {
-    let Some(retained) = thumbnail_demand::retained_rows(visible_range, rows.len()) else {
-        return Vec::new();
-    };
-
-    let mut changed = Vec::new();
-    for (index, row) in rows.iter_mut().enumerate() {
-        if !retained.contains(&index) && row.invalidate_ready_thumbnail() {
-            changed.push(index);
-        }
-    }
-    changed
+        .filter_map(move |row| row.thumbnail_demand(priority, autoplay))
 }
 
 pub fn score_bucket(score: f32) -> i32 {
@@ -179,6 +217,7 @@ pub struct GridPane {
     window_focused: bool,
     download_count_formatter: DownloadCountFormatter,
     last_animation_tick: Option<Instant>,
+    retained: Option<Range<usize>>,
 }
 
 impl GridPane {
@@ -192,6 +231,7 @@ impl GridPane {
             window_focused: true,
             download_count_formatter: DownloadCountFormatter::default(),
             last_animation_tick: None,
+            retained: None,
         }
     }
 
@@ -241,6 +281,7 @@ impl GridPane {
 
     /// Rebuild the id index after every change to the rows.
     pub fn reindex<R: GridRow>(&mut self, rows: &[R]) {
+        self.retained = None;
         self.row_index.clear();
         self.row_index.reserve(rows.len());
         for (index, row) in rows.iter().enumerate() {
@@ -313,7 +354,13 @@ impl GridPane {
         generation: Generation,
         owner: thumbnail_demand::Owner,
     ) -> thumbnail_demand::DemandSet {
-        thumbnail_demands(rows, self.visible_row_range(rows.len()), generation, owner)
+        thumbnail_demands(
+            rows,
+            self.visible_row_range(rows.len()),
+            generation,
+            owner,
+            self.window_focused.then_some(self.play_gifs_by_default),
+        )
     }
 
     pub fn invalidate_ready_thumbnails<R: GridRow>(&mut self, rows: &mut [R]) -> bool {
@@ -330,15 +377,71 @@ impl GridPane {
         changed
     }
 
-    /// Retain the visible and prefetch window even while hidden so returning
-    /// to a route paints cached pixels without replaying every card's fade-in.
-    pub fn release_offscreen_thumbnails<R: GridRow>(&mut self, rows: &mut [R]) -> bool {
+    // After reindexing, reconcile once against all rows. Subsequent scrolls
+    // only visit the previous window and the new one, even on large jumps.
+    pub fn release_offscreen_thumbnails<R: GridRow>(
+        &mut self,
+        rows: &mut [R],
+        route_visible: bool,
+    ) -> bool {
         let visible = self.visible_row_range(rows.len());
-        let changed = release_offscreen_thumbnails(rows, visible);
-        for index in &changed {
-            self.refresh_item_thumbnail(rows, *index);
+        let Some(next) = thumbnail_demand::retained_rows(visible.clone(), rows.len()) else {
+            return false;
+        };
+        let old = self.retained.replace(next.clone()).unwrap_or(0..rows.len());
+        let mut changed = false;
+        for i in old.filter(|i| !next.contains(i)) {
+            if rows[i].invalidate_ready_thumbnail() {
+                self.refresh_item_thumbnail(rows, i);
+                changed = true;
+            }
         }
-        !changed.is_empty()
+        for i in next {
+            let autoplay =
+                (route_visible && visible.contains(&i)).then_some(self.play_gifs_by_default);
+            if rows[i].release_animation(autoplay) {
+                self.refresh_item_thumbnail(rows, i);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    // A completed job can queue a UI message just before a hover, route,
+    // metadata or viewport change. Validate it again at the point of use.
+    pub fn accepts_delivery<R: GridRow>(
+        &self,
+        rows: &[R],
+        index: usize,
+        route_visible: bool,
+        delivery: &thumbnail_demand::Delivery,
+    ) -> bool {
+        use crate::media::thumbnail_worker::ThumbnailMode;
+        if self
+            .retained
+            .as_ref()
+            .is_some_and(|range| !range.contains(&index))
+        {
+            return false;
+        }
+        if !matches!(
+            delivery.key.mode(),
+            ThumbnailMode::Poster | ThumbnailMode::GridPlayback
+        ) {
+            return true;
+        }
+        let autoplay = (self.window_focused && self.visible_row_range(rows.len()).contains(&index))
+            .then_some(self.play_gifs_by_default);
+        route_visible
+            && rows
+                .get(index)
+                .and_then(|row| {
+                    row.thumbnail_demand(thumbnail_demand::Priority::VisibleRow, autoplay)
+                })
+                .is_some_and(|demand| {
+                    demand.capabilities.mode() == delivery.key.mode()
+                        && Some(demand.input.source_url()) == delivery.key.source_url()
+                })
     }
 
     pub fn has_active_animations<R: GridRow>(&self, rows: &[R]) -> bool {
@@ -364,14 +467,10 @@ impl GridPane {
         let visible = self.visible_row_range(rows.len());
         let play = self.play_gifs_by_default;
         let mut changed = false;
-        if let Some(window) = rows.get_mut(visible.clone()) {
-            for row in window {
-                changed |= row.advance_animation(elapsed, play);
-            }
-        }
-        if changed {
-            for index in visible {
+        for index in visible {
+            if rows[index].advance_animation(elapsed, play) {
                 self.refresh_item_thumbnail(rows, index);
+                changed = true;
             }
         }
         changed
@@ -419,8 +518,13 @@ mod tests {
         fn thumbnail_demand(
             &self,
             _priority: thumbnail_demand::Priority,
+            _autoplay: Option<bool>,
         ) -> Option<thumbnail_demand::Demand> {
             None
+        }
+
+        fn release_animation(&mut self, _autoplay: Option<bool>) -> bool {
+            false
         }
 
         fn invalidate_ready_thumbnail(&mut self) -> bool {

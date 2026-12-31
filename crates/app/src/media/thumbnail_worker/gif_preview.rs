@@ -14,10 +14,28 @@ use thiserror::Error;
 pub const MIN_FRAME_DELAY: Duration = Duration::from_millis(10);
 #[cfg(test)]
 pub const GIF_PREVIEW_MAX_EDGE: u32 = 256;
-/// Maximum retained atlas frames. At the 256 px tile ceiling, 32 frames use
-/// 8 MiB. Decimation preserves playback time by combining dropped-frame delays.
-pub const BAKED_ANIMATION_MAX_FRAMES: usize = 32;
-pub const BAKED_ANIMATION_MAX_ATLAS_BYTES: usize = 16 * 1024 * 1024;
+/// Grid playback has a smaller working set than a single large preview.
+#[derive(Clone, Copy)]
+pub(super) struct AnimationBudget {
+    frames: usize,
+    bytes: usize,
+}
+
+impl AnimationBudget {
+    pub const GRID: Self = Self {
+        frames: 16,
+        bytes: 4 * 1024 * 1024,
+    };
+    pub const DETAIL: Self = Self {
+        frames: 32,
+        bytes: 16 * 1024 * 1024,
+    };
+
+    fn edge(self, requested: u32, count: usize) -> u32 {
+        let pixels = self.bytes / (4 * count.clamp(1, self.frames));
+        requested.min(pixels.isqrt() as u32)
+    }
+}
 
 #[cfg(test)]
 const NANOS_PER_MILLI: u128 = 1_000_000;
@@ -26,7 +44,7 @@ const NANOS_PER_SECOND: u128 = 1_000_000_000;
 const GIF_DECODER_MAX_IMAGE_EDGE: u32 = 4096;
 const GIF_DECODER_MAX_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Limit source frames too; atlas dimensions do not bound the work to decode them.
+/// Bound source decoding separately from retained playback memory.
 const GIF_SOURCE_MAX_FRAMES: usize = 1024;
 
 pub type GifPreviewResult<T> = Result<T, GifPreviewError>;
@@ -35,7 +53,7 @@ pub type GifPreviewResult<T> = Result<T, GifPreviewError>;
 pub struct GifPreviewFrame {
     width: u32,
     height: u32,
-    rgba: Vec<u8>,
+    rgba: bytes::Bytes,
     delay: Duration,
 }
 
@@ -58,7 +76,7 @@ impl GifPreviewFrame {
         Ok(Self {
             width,
             height,
-            rgba,
+            rgba: rgba.into(),
             delay: normalize_duration_delay(delay),
         })
     }
@@ -84,6 +102,10 @@ impl GifPreviewFrame {
     }
 
     #[must_use]
+    pub fn pixels(&self) -> bytes::Bytes {
+        self.rgba.clone()
+    }
+
     pub fn byte_len(&self) -> usize {
         self.rgba.len()
     }
@@ -101,130 +123,7 @@ impl fmt::Debug for GifPreviewFrame {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BakedAnimationFrameClip {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Clone, Debug)]
-pub struct BakedAnimation {
-    atlas_width: u32,
-    tile_width: u32,
-    tile_height: u32,
-    columns: u32,
-    atlas_rgba: Vec<u8>,
-    cumulative_frame_times: Arc<[Duration]>,
-}
-
-impl BakedAnimation {
-    #[must_use]
-    pub fn atlas_width(&self) -> u32 {
-        self.atlas_width
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn atlas_height(&self) -> u32 {
-        self.rows().saturating_mul(self.tile_height)
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn tile_width(&self) -> u32 {
-        self.tile_width
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn tile_height(&self) -> u32 {
-        self.tile_height
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn columns(&self) -> u32 {
-        self.columns
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn rows(&self) -> u32 {
-        let frame_count = u32::try_from(self.frame_count()).unwrap_or(u32::MAX);
-        frame_count.div_ceil(self.columns.max(1))
-    }
-
-    #[must_use]
-    pub fn frame_count(&self) -> usize {
-        self.cumulative_frame_times.len()
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn total_duration(&self) -> Duration {
-        self.cumulative_frame_times
-            .last()
-            .copied()
-            .unwrap_or_default()
-    }
-
-    /// Returns the atlas RGBA bytes, row-major, four bytes per pixel.
-    #[must_use]
-    pub fn atlas_rgba_bytes(&self) -> &[u8] {
-        &self.atlas_rgba
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn atlas_byte_len(&self) -> usize {
-        self.atlas_rgba.len()
-    }
-
-    /// Returns the cumulative end time for each frame.
-    #[must_use]
-    pub fn cumulative_frame_times(&self) -> &[Duration] {
-        &self.cumulative_frame_times
-    }
-
-    #[must_use]
-    pub fn frame_clip(&self, frame_index: usize) -> Option<BakedAnimationFrameClip> {
-        if frame_index >= self.frame_count() {
-            return None;
-        }
-
-        let index = u32::try_from(frame_index).ok()?;
-        let column = index % self.columns;
-        let row = index / self.columns;
-        Some(BakedAnimationFrameClip {
-            x: column.saturating_mul(self.tile_width),
-            y: row.saturating_mul(self.tile_height),
-            width: self.tile_width,
-            height: self.tile_height,
-        })
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn frame_index_at(&self, elapsed: Duration) -> usize {
-        let frame_count = self.frame_count();
-        if frame_count <= 1 {
-            return 0;
-        }
-
-        let total_nanos = duration_nanos(self.total_duration());
-        if total_nanos == 0 {
-            return 0;
-        }
-        let position = duration_nanos(elapsed) % total_nanos;
-        self.cumulative_frame_times
-            .partition_point(|end| duration_nanos(*end) <= position)
-            .min(frame_count - 1)
-    }
-}
-
-/// Retain encoded GIF bytes, timings, and frame 0. Decode the remaining frames when baking.
+/// Retain encoded bytes and the first frame until the worker decides whether to play.
 #[derive(Clone, Debug)]
 pub struct LazyGifPreview {
     bytes: Arc<[u8]>,
@@ -265,7 +164,7 @@ impl LazyGifPreview {
         self.first_frame.byte_len()
     }
 
-    /// Preparation decodes only frame 0. Later frames are composited during atlas baking.
+    /// Preparation decodes only frame 0. Only playback needs the remaining frames.
     #[cfg(test)]
     #[must_use]
     pub fn initial_peak_decoded_byte_len(&self) -> usize {
@@ -281,7 +180,7 @@ pub fn decode_gif_preview_frames(bytes: &[u8]) -> GifPreviewResult<Vec<GifPrevie
     let mut decoded = Vec::new();
     let mut frame_index = 0_usize;
 
-    while let Some(frame) = frame_stream.decode_next_frame(frame_index)? {
+    while let Some(frame) = frame_stream.decode_next_frame(frame_index, true)? {
         decoded.push(frame_decoder.decode_frame(frame_index, frame)?);
         frame_index += 1;
     }
@@ -293,61 +192,62 @@ pub fn decode_gif_preview_frames(bytes: &[u8]) -> GifPreviewResult<Vec<GifPrevie
     Ok(decoded)
 }
 
-pub fn bake_gif_animation(bytes: &[u8], display_max_edge: u32) -> GifPreviewResult<BakedAnimation> {
-    // A baked atlas must be loop-invariant, but GIF frame 0 differs between the
-    // first loop and later loops when disposal leaves previous-frame pixels.
-    let (primed_canvas, frame_count) = prime_gif_canvas(bytes)?;
-    let tile_max_edge = budgeted_tile_edge(
-        display_max_edge,
-        frame_count.min(BAKED_ANIMATION_MAX_FRAMES),
-        BAKED_ANIMATION_MAX_ATLAS_BYTES,
-    )?;
-
-    let mut frame_stream = gif_preview_frame_stream(Cursor::new(bytes))?;
-    frame_stream.seed_canvas(primed_canvas);
-    let mut frame_decoder = GifFrameDecoder::new(tile_max_edge);
-
-    // Composite every GIF delta to keep the canvas correct, but resize only
-    // frames selected for the atlas.
-    let mut kept = Decimation::new(frame_count);
-    let mut frames = Vec::with_capacity(kept.kept_count());
-    let mut frame_index = 0_usize;
-
-    while let Some(frame) = frame_stream.decode_next_frame(frame_index)? {
-        let delay = frame.delay;
-        kept.advance_to(frame_index);
-        if kept.keeps(frame_index) {
-            frames.push(frame_decoder.decode_frame(frame_index, frame)?);
-        }
-        kept.absorb_delay(frame_index, delay, &mut frames);
-        frame_index += 1;
-    }
-
-    if frames.is_empty() {
-        return Err(GifPreviewError::EmptyFrameSet);
-    }
-    pack_baked_animation(&frames)
-}
-
-fn budgeted_tile_edge(
+/// Preserve the steady-state loop for transparent or partial first frames.
+/// An opaque full-canvas first frame replaces every pixel unless its disposal
+/// restores the previous canvas. In that common case no priming pass is needed.
+pub(super) fn playback_frames(
+    bytes: &[u8],
     display_max_edge: u32,
-    frame_count: usize,
-    budget_bytes: usize,
-) -> GifPreviewResult<u32> {
-    Ok(display_max_edge.min(atlas_budget_edge_cap(frame_count, budget_bytes)?))
-}
-
-/// Budget for the allocated grid, including empty cells. Non-square tiles
-/// round their short edge down.
-fn atlas_budget_edge_cap(frame_count: usize, budget_bytes: usize) -> GifPreviewResult<u32> {
-    let columns = atlas_columns(frame_count)?;
-    let rows = atlas_rows(frame_count, columns)?;
-    let grid_bytes_per_square_pixel = u64::from(columns)
-        .saturating_mul(u64::from(rows))
-        .saturating_mul(4);
-    let tile_pixel_budget =
-        u64::try_from(budget_bytes).unwrap_or(u64::MAX) / grid_bytes_per_square_pixel;
-    Ok(u32::try_from(tile_pixel_budget.isqrt()).unwrap_or(u32::MAX))
+    budget: AnimationBudget,
+    cancellation: &super::ThumbnailCancellation,
+) -> GifPreviewResult<Vec<GifPreviewFrame>> {
+    let mut metadata =
+        gif_decoder_from_reader(Cursor::new(bytes), true, GifPreviewError::GifParse)?;
+    let (w, h) = (metadata.width(), metadata.height());
+    let first = metadata
+        .next_frame_info()
+        .map_err(GifPreviewError::GifParse)?
+        .ok_or(GifPreviewError::EmptyFrameSet)?;
+    let independent = first.left == 0
+        && first.top == 0
+        && first.width == w
+        && first.height == h
+        && first.transparent.is_none()
+        && first.dispose != DisposalMethod::Previous;
+    let mut stream = gif_preview_frame_stream(Cursor::new(bytes))?;
+    let count = if independent {
+        gif_frame_delays(bytes)?.len()
+    } else {
+        let mut prime = gif_preview_frame_stream(Cursor::new(bytes))?;
+        let mut count = 0;
+        while prime.decode_next_frame(count, false)?.is_some() {
+            if cancellation.is_cancelled() {
+                return Ok(Vec::new());
+            }
+            count += 1;
+        }
+        stream.seed_canvas(prime.into_canvas());
+        count
+    };
+    let mut decoder = GifFrameDecoder::new(budget.edge(display_max_edge, count));
+    let mut kept = Decimation::new(count, budget.frames);
+    let mut frames = Vec::with_capacity(count.min(budget.frames));
+    for index in 0..count {
+        if cancellation.is_cancelled() {
+            return Ok(Vec::new());
+        }
+        kept.advance_to(index);
+        let keep = kept.keeps(index);
+        let frame = stream
+            .decode_next_frame(index, keep)?
+            .ok_or(GifPreviewError::EmptyFrameSet)?;
+        let delay = frame.delay;
+        if keep {
+            frames.push(decoder.decode_frame(index, frame)?);
+        }
+        kept.absorb_delay(index, delay, &mut frames);
+    }
+    Ok(frames)
 }
 
 struct Decimation {
@@ -356,23 +256,15 @@ struct Decimation {
 }
 
 impl Decimation {
-    fn new(frame_count: usize) -> Self {
-        let starts = if frame_count <= BAKED_ANIMATION_MAX_FRAMES {
+    fn new(frame_count: usize, limit: usize) -> Self {
+        let starts = if frame_count <= limit {
             Vec::new()
         } else {
-            (0..BAKED_ANIMATION_MAX_FRAMES)
-                .map(|bucket| bucket * frame_count / BAKED_ANIMATION_MAX_FRAMES)
+            (0..limit)
+                .map(|bucket| bucket * frame_count / limit)
                 .collect()
         };
         Self { starts, bucket: 0 }
-    }
-
-    fn kept_count(&self) -> usize {
-        if self.starts.is_empty() {
-            BAKED_ANIMATION_MAX_FRAMES
-        } else {
-            self.starts.len()
-        }
     }
 
     fn advance_to(&mut self, index: usize) {
@@ -395,19 +287,6 @@ impl Decimation {
             frame.delay = normalize_duration_delay(frame.delay.saturating_add(delay));
         }
     }
-}
-
-fn prime_gif_canvas(bytes: &[u8]) -> GifPreviewResult<(Vec<u8>, usize)> {
-    let mut frame_stream = gif_preview_frame_stream(Cursor::new(bytes))?;
-    let mut frame_count = 0_usize;
-    while frame_stream.decode_next_frame(frame_count)?.is_some() {
-        frame_count += 1;
-    }
-    Ok((frame_stream.into_canvas(), frame_count))
-}
-
-pub fn bake_lazy_gif_preview(preview: &LazyGifPreview) -> GifPreviewResult<BakedAnimation> {
-    bake_gif_animation(preview.encoded_bytes(), preview.max_edge())
 }
 
 pub fn decode_lazy_gif_preview(
@@ -444,7 +323,7 @@ fn decode_first_frame(bytes: &[u8], max_edge: u32) -> GifPreviewResult<GifPrevie
     let mut frame_stream = gif_preview_frame_stream(Cursor::new(bytes))?;
     let mut frame_decoder = GifFrameDecoder::new(max_edge);
     let frame = frame_stream
-        .decode_next_frame(0)?
+        .decode_next_frame(0, true)?
         .ok_or(GifPreviewError::EmptyFrameSet)?;
     frame_decoder.decode_frame(0, frame)
 }
@@ -520,96 +399,6 @@ pub fn decoded_byte_len(frames: &[GifPreviewFrame]) -> usize {
     })
 }
 
-fn pack_baked_animation(frames: &[GifPreviewFrame]) -> GifPreviewResult<BakedAnimation> {
-    let frame_count = frames.len();
-    let tile_width = frames[0].width();
-    let tile_height = frames[0].height();
-    for (frame_index, frame) in frames.iter().enumerate() {
-        if frame.width() != tile_width || frame.height() != tile_height {
-            return Err(GifPreviewError::InconsistentFrameDimensions {
-                frame_index,
-                expected_width: tile_width,
-                expected_height: tile_height,
-                actual_width: frame.width(),
-                actual_height: frame.height(),
-            });
-        }
-    }
-
-    let columns = atlas_columns(frame_count)?;
-    let rows = atlas_rows(frame_count, columns)?;
-    let atlas_width = tile_width
-        .checked_mul(columns)
-        .ok_or(GifPreviewError::AtlasDimensionOverflow { frame_count })?;
-    let atlas_height = tile_height
-        .checked_mul(rows)
-        .ok_or(GifPreviewError::AtlasDimensionOverflow { frame_count })?;
-    let atlas_byte_len = crate::media::pixel::checked_rgba_len(atlas_width, atlas_height)
-        .ok_or(GifPreviewError::AtlasDimensionOverflow { frame_count })?;
-    if atlas_byte_len > BAKED_ANIMATION_MAX_ATLAS_BYTES {
-        return Err(GifPreviewError::atlas_too_large(
-            atlas_width,
-            atlas_height,
-            frame_count,
-            atlas_byte_len,
-        ));
-    }
-
-    let mut atlas_rgba = vec![0; atlas_byte_len];
-    let row_bytes = usize::try_from(u64::from(tile_width) * 4)
-        .map_err(|_| GifPreviewError::AtlasDimensionOverflow { frame_count })?;
-    let row_bytes_u64 = u64::try_from(row_bytes)
-        .map_err(|_| GifPreviewError::AtlasDimensionOverflow { frame_count })?;
-    for (frame_index, frame) in frames.iter().enumerate() {
-        let frame_index = u32::try_from(frame_index).unwrap_or(u32::MAX);
-        let clip = BakedAnimationFrameClip {
-            x: frame_index % columns * tile_width,
-            y: frame_index / columns * tile_height,
-            width: tile_width,
-            height: tile_height,
-        };
-        for y in 0..tile_height {
-            let source_start = usize::try_from(u64::from(y) * row_bytes_u64)
-                .map_err(|_| GifPreviewError::AtlasDimensionOverflow { frame_count })?;
-            let target_start = rgba_index(atlas_width, clip.x, clip.y + y)
-                .ok_or(GifPreviewError::AtlasDimensionOverflow { frame_count })?;
-            atlas_rgba[target_start..target_start + row_bytes]
-                .copy_from_slice(&frame.rgba_bytes()[source_start..source_start + row_bytes]);
-        }
-    }
-
-    let mut total_duration = Duration::ZERO;
-    let cumulative_frame_times = frames
-        .iter()
-        .map(|frame| {
-            total_duration = total_duration.saturating_add(frame.delay());
-            total_duration
-        })
-        .collect::<Vec<_>>();
-
-    Ok(BakedAnimation {
-        atlas_width,
-        tile_width,
-        tile_height,
-        columns,
-        atlas_rgba,
-        cumulative_frame_times: cumulative_frame_times.into(),
-    })
-}
-
-fn atlas_columns(frame_count: usize) -> GifPreviewResult<u32> {
-    let columns = (frame_count as f64).sqrt().ceil() as usize;
-    u32::try_from(columns.max(1))
-        .map_err(|_| GifPreviewError::AtlasDimensionOverflow { frame_count })
-}
-
-fn atlas_rows(frame_count: usize, columns: u32) -> GifPreviewResult<u32> {
-    let columns = usize::try_from(columns)
-        .map_err(|_| GifPreviewError::AtlasDimensionOverflow { frame_count })?;
-    let rows = frame_count.div_ceil(columns.max(1));
-    u32::try_from(rows.max(1)).map_err(|_| GifPreviewError::AtlasDimensionOverflow { frame_count })
-}
-
 struct CompositedGifFrame {
     width: u32,
     height: u32,
@@ -624,6 +413,7 @@ struct RawGifFrameInfo {
     width: u32,
     height: u32,
     dispose: DisposalMethod,
+    opaque: bool,
     delay: Duration,
 }
 
@@ -676,6 +466,7 @@ impl<R: Read> CompositedGifFrameStream<R> {
     fn decode_next_frame(
         &mut self,
         frame_index: usize,
+        keep: bool,
     ) -> GifPreviewResult<Option<CompositedGifFrame>> {
         let Some(info) = self.next_frame_info()? else {
             return Ok(None);
@@ -698,12 +489,36 @@ impl<R: Read> CompositedGifFrameStream<R> {
             });
         }
 
+        // Full opaque updates replace every pixel. Decode into the reusable
+        // canvas directly, including on frames omitted by decimation.
+        if info.opaque
+            && info.left == 0
+            && info.top == 0
+            && info.width == self.logical_width
+            && info.height == self.logical_height
+            && matches!(info.dispose, DisposalMethod::Keep | DisposalMethod::Any)
+        {
+            self.decoder
+                .read_into_buffer(&mut self.canvas)
+                .map_err(GifPreviewError::Decode)?;
+            return Ok(Some(CompositedGifFrame {
+                width: info.width,
+                height: info.height,
+                rgba: if keep {
+                    self.canvas.clone()
+                } else {
+                    Vec::new()
+                },
+                delay: info.delay,
+            }));
+        }
+
         let mut rgba = vec![0; expected];
         self.decoder
             .read_into_buffer(&mut rgba)
             .map_err(GifPreviewError::Decode)?;
 
-        let composited = self.compose_frame(info, &rgba);
+        let composited = self.compose_frame(info, &rgba, keep);
         Ok(Some(CompositedGifFrame {
             width: self.logical_width,
             height: self.logical_height,
@@ -722,13 +537,14 @@ impl<R: Read> CompositedGifFrameStream<R> {
                     width: u32::from(frame.width),
                     height: u32::from(frame.height),
                     dispose: frame.dispose,
+                    opaque: frame.transparent.is_none(),
                     delay: normalize_gif_delay(frame.delay),
                 })
             })
             .map_err(GifPreviewError::Decode)
     }
 
-    fn compose_frame(&mut self, info: RawGifFrameInfo, frame_rgba: &[u8]) -> Vec<u8> {
+    fn compose_frame(&mut self, info: RawGifFrameInfo, frame_rgba: &[u8], keep: bool) -> Vec<u8> {
         let x_start = info.left.min(self.logical_width);
         let y_start = info.top.min(self.logical_height);
         let x_end = info.left.saturating_add(info.width).min(self.logical_width);
@@ -777,17 +593,28 @@ impl<R: Read> CompositedGifFrameStream<R> {
         match info.dispose {
             // The canvas must survive this frame untouched; compose a copy.
             DisposalMethod::Previous => {
+                if !keep {
+                    return Vec::new();
+                }
                 let mut composited = self.canvas.clone();
                 blend(&mut composited);
                 composited
             }
             DisposalMethod::Any | DisposalMethod::Keep => {
                 blend(&mut self.canvas);
-                self.canvas.clone()
+                if keep {
+                    self.canvas.clone()
+                } else {
+                    Vec::new()
+                }
             }
             DisposalMethod::Background => {
-                blend(&mut self.canvas);
-                let composited = self.canvas.clone();
+                let composited = if keep {
+                    blend(&mut self.canvas);
+                    self.canvas.clone()
+                } else {
+                    Vec::new()
+                };
                 self.clear_canvas_rect(x_start, y_start, x_end, y_end);
                 composited
             }
@@ -881,7 +708,7 @@ impl GifFrameDecoder {
             .map_err(GifPreviewError::Resize)?;
 
         validate_rgba_len(frame_index, width, height, dst.buffer().len())?;
-        Ok(dst.buffer().to_vec())
+        Ok(dst.into_vec())
     }
 }
 
@@ -984,11 +811,6 @@ fn normalize_gif_delay(delay_cs: u16) -> Duration {
 }
 
 #[cfg(test)]
-fn duration_nanos(duration: Duration) -> u128 {
-    duration.as_nanos()
-}
-
-#[cfg(test)]
 fn duration_from_ms_ratio(numerator: u32, denominator: u32) -> Duration {
     let denominator = u128::from(denominator.max(1));
     let nanos = u128::from(numerator).saturating_mul(NANOS_PER_MILLI) / denominator;
@@ -1031,11 +853,6 @@ pub enum GifPreviewError {
     EmptyFrameSet,
     #[error("GIF preview has more than {limit} source frames")]
     TooManyFrames { limit: usize },
-    #[error("GIF preview frame {frame_index} was out of range for {frame_count} frames")]
-    FrameIndexOutOfRange {
-        frame_index: usize,
-        frame_count: usize,
-    },
     #[error("GIF preview logical screen is too large: {width}x{height}")]
     LogicalScreenTooLarge { width: u32, height: u32 },
     #[error("decoded GIF frame {frame_index} has invalid dimensions {width}x{height}")]
@@ -1060,42 +877,10 @@ pub enum GifPreviewError {
     },
     #[error("decoded GIF frame {frame_index} resize dimensions overflowed")]
     DimensionOverflow { frame_index: usize },
-    #[error(
-        "decoded GIF frame {frame_index} dimensions changed: expected {expected_width}x{expected_height}, got {actual_width}x{actual_height}"
-    )]
-    InconsistentFrameDimensions {
-        frame_index: usize,
-        expected_width: u32,
-        expected_height: u32,
-        actual_width: u32,
-        actual_height: u32,
-    },
-    #[error(
-        "GIF display atlas is too large: {width}x{height}, {frame_count} frames, {byte_len} bytes"
-    )]
-    AtlasTooLarge {
-        width: u32,
-        height: u32,
-        frame_count: usize,
-        byte_len: usize,
-    },
-    #[error("GIF atlas packing arithmetic overflowed for {frame_count} frames")]
-    AtlasDimensionOverflow { frame_count: usize },
     #[error("failed to construct GIF preview resize image")]
     ResizeImage(#[source] fast_image_resize::ImageBufferError),
     #[error("failed to resize GIF preview frame")]
     Resize(#[source] fast_image_resize::ResizeError),
-}
-
-impl GifPreviewError {
-    fn atlas_too_large(width: u32, height: u32, frame_count: usize, byte_len: usize) -> Self {
-        Self::AtlasTooLarge {
-            width,
-            height,
-            frame_count,
-            byte_len,
-        }
-    }
 }
 
 #[cfg(test)]

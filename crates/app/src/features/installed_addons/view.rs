@@ -1,5 +1,4 @@
-use iced::widget::{column, text};
-use iced::{Color, Element, Length};
+use iced::Element;
 
 use crate::assets;
 use crate::i18n::{Arg, I18n, translated_error};
@@ -13,38 +12,19 @@ use super::{Message, State};
 pub const GRID_KEY: &str = "installed-addons-grid";
 
 pub fn view<'a>(state: &'a State, ctx: ViewCtx<'a>) -> Element<'a, Message> {
-    let tokens = ctx.tokens;
-    let title = text(ctx.i18n.tr("installed-addons"))
-        .size(tokens.typography.title_lg)
-        .font(crate::theme::styles::inter_font(
-            iced::font::Weight::Semibold,
-        ));
-    let mut header = column![title].spacing(tokens.spacing.gap_sm);
-    if let Some(status) = status_line(state, ctx.i18n) {
-        header = header.push(
-            text(status)
-                .size(tokens.typography.body)
-                .color(Color::from(tokens.colors.text_dim)),
-        );
-    }
-    let content = if matches!(state.library(), Library::Scanned(rows) if rows.is_empty()) {
-        route_state::view(
+    if matches!(state.library(), Library::Scanned(rows) if rows.is_empty()) {
+        return route_state::view(
             RouteState::new(
                 Glyph::Icon(assets::icons::package_open()),
                 Tone::Quiet,
                 ctx.i18n.tr("installed-addons-empty-title"),
-                ctx.i18n.tr("installed-addons-empty-body"),
             ),
             ctx,
-        )
-    } else {
-        addon_grid::view(state.grid(), ctx.tokens, GRID_KEY).map(Message::Grid)
-    };
-    column![header, content]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .spacing(tokens.spacing.gap)
-        .into()
+        );
+    }
+
+    let status = status_line(state, ctx.i18n);
+    addon_grid::view(state.grid(), ctx.tokens, GRID_KEY, status).map(Message::Grid)
 }
 
 fn status_line(state: &State, i18n: &I18n) -> Option<String> {

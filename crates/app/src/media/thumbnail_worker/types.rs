@@ -1,16 +1,15 @@
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use thiserror::Error;
 
 use super::{
-    gif_preview::{
-        BakedAnimation, BakedAnimationFrameClip, GifPreviewError, LazyGifPreview,
-        bake_gif_animation, bake_lazy_gif_preview,
-    },
+    ThumbnailCancellation,
+    gif_preview::{AnimationBudget, LazyGifPreview, playback_frames},
     thumbnail::ThumbnailDecodeError,
     thumbnail_key::{ThumbnailKey, ThumbnailMode, normalize_url},
 };
 
+pub use super::gif_preview::GifPreviewFrame as PreparedAnimationFrame;
 pub use super::thumbnail::{Thumbnail, ThumbnailMetadata};
 
 pub type ThumbnailResult<T> = Result<T, ThumbnailError>;
@@ -60,13 +59,34 @@ pub struct PreparedThumbnail {
 }
 
 impl PreparedThumbnail {
-    /// Keep the decoded first frame if animation baking fails.
+    #[cfg(test)]
     pub(crate) fn from_thumbnail(thumbnail: Thumbnail) -> Self {
-        let animation = thumbnail
-            .animation()
-            .filter(|preview| preview.frame_count() > 1)
-            .and_then(prepare_animation_fail_open);
+        Self::prepare(
+            thumbnail,
+            ThumbnailMode::Animated,
+            &ThumbnailCancellation::default(),
+        )
+    }
 
+    pub(super) fn prepare(
+        thumbnail: Thumbnail,
+        mode: ThumbnailMode,
+        cancellation: &ThumbnailCancellation,
+    ) -> Self {
+        let animation = match mode {
+            ThumbnailMode::Static | ThumbnailMode::Poster => None,
+            ThumbnailMode::GridPlayback | ThumbnailMode::Animated => {
+                let budget = if mode == ThumbnailMode::GridPlayback {
+                    AnimationBudget::GRID
+                } else {
+                    AnimationBudget::DETAIL
+                };
+                thumbnail
+                    .animation()
+                    .filter(|preview| preview.frame_count() > 1)
+                    .and_then(|preview| prepare_animation_fail_open(preview, budget, cancellation))
+            }
+        };
         Self {
             thumbnail,
             animation,
@@ -98,32 +118,22 @@ pub struct PreparedAnimation {
 
 impl PreparedAnimation {
     pub(crate) fn from_encoded_gif(bytes: &[u8], max_edge: u32) -> ThumbnailResult<Self> {
-        Self::from_baked(
-            &bake_gif_animation(bytes, max_edge).map_err(ThumbnailDecodeError::GifDecode)?,
+        Self::decode(
+            bytes,
+            max_edge,
+            AnimationBudget::DETAIL,
+            &ThumbnailCancellation::default(),
         )
     }
 
-    fn from_lazy_preview(preview: &LazyGifPreview) -> ThumbnailResult<Self> {
-        Self::from_baked(&bake_lazy_gif_preview(preview).map_err(ThumbnailDecodeError::GifDecode)?)
-    }
-
-    fn from_baked(animation: &BakedAnimation) -> ThumbnailResult<Self> {
-        let cumulative = animation.cumulative_frame_times();
-        let mut frames = Vec::with_capacity(animation.frame_count());
-        for frame_index in 0..animation.frame_count() {
-            let clip = animation.frame_clip(frame_index).ok_or_else(|| {
-                ThumbnailDecodeError::GifDecode(GifPreviewError::FrameIndexOutOfRange {
-                    frame_index,
-                    frame_count: animation.frame_count(),
-                })
-            })?;
-            frames.push(PreparedAnimationFrame {
-                width: clip.width,
-                height: clip.height,
-                rgba: frame_rgba(animation, clip)?.into(),
-                delay: frame_delay(cumulative, frame_index),
-            });
-        }
+    fn decode(
+        bytes: &[u8],
+        max_edge: u32,
+        budget: AnimationBudget,
+        cancellation: &ThumbnailCancellation,
+    ) -> ThumbnailResult<Self> {
+        let frames = playback_frames(bytes, max_edge, budget, cancellation)
+            .map_err(ThumbnailDecodeError::GifDecode)?;
         Ok(Self { frames })
     }
 
@@ -145,43 +155,18 @@ impl PreparedAnimation {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct PreparedAnimationFrame {
-    width: u32,
-    height: u32,
-    rgba: Arc<[u8]>,
-    delay: Duration,
-}
-
-impl PreparedAnimationFrame {
-    pub(crate) const fn width(&self) -> u32 {
-        self.width
-    }
-
-    pub(crate) const fn height(&self) -> u32 {
-        self.height
-    }
-
-    pub(crate) fn rgba_bytes(&self) -> &[u8] {
-        &self.rgba
-    }
-
-    pub(crate) fn rgba_arc(&self) -> Arc<[u8]> {
-        Arc::clone(&self.rgba)
-    }
-
-    pub(crate) const fn delay(&self) -> Duration {
-        self.delay
-    }
-
-    #[cfg(test)]
-    fn byte_len(&self) -> usize {
-        self.rgba.len()
-    }
-}
-
-fn prepare_animation_fail_open(preview: &LazyGifPreview) -> Option<PreparedAnimation> {
-    match PreparedAnimation::from_lazy_preview(preview) {
+fn prepare_animation_fail_open(
+    preview: &LazyGifPreview,
+    budget: AnimationBudget,
+    cancellation: &ThumbnailCancellation,
+) -> Option<PreparedAnimation> {
+    match PreparedAnimation::decode(
+        preview.encoded_bytes(),
+        preview.max_edge(),
+        budget,
+        cancellation,
+    ) {
+        Ok(_) if cancellation.is_cancelled() => None,
         Ok(animation) => Some(animation),
         Err(error) => {
             let frame = preview.first_frame();
@@ -195,63 +180,6 @@ fn prepare_animation_fail_open(preview: &LazyGifPreview) -> Option<PreparedAnima
             None
         }
     }
-}
-
-fn frame_delay(cumulative: &[Duration], frame_index: usize) -> Duration {
-    let current = cumulative.get(frame_index).copied().unwrap_or_default();
-    if frame_index == 0 {
-        current
-    } else {
-        current.saturating_sub(cumulative.get(frame_index - 1).copied().unwrap_or_default())
-    }
-}
-
-fn frame_rgba(
-    animation: &BakedAnimation,
-    clip: BakedAnimationFrameClip,
-) -> ThumbnailResult<Vec<u8>> {
-    let row_len = crate::media::pixel::checked_rgba_len(clip.width, 1).ok_or(
-        ThumbnailDecodeError::RgbaLengthOverflow {
-            width: clip.width,
-            height: 1,
-        },
-    )?;
-    let frame_len = crate::media::pixel::checked_rgba_len(clip.width, clip.height).ok_or(
-        ThumbnailDecodeError::RgbaLengthOverflow {
-            width: clip.width,
-            height: clip.height,
-        },
-    )?;
-    let mut rgba = Vec::with_capacity(frame_len);
-    let atlas = animation.atlas_rgba_bytes();
-    let atlas_width = u64::from(animation.atlas_width());
-
-    for row in 0..clip.height {
-        let y = u64::from(clip.y)
-            .checked_add(u64::from(row))
-            .ok_or(ThumbnailDecodeError::DimensionOverflow)?;
-        let pixel_offset = y
-            .checked_mul(atlas_width)
-            .and_then(|offset| offset.checked_add(u64::from(clip.x)))
-            .ok_or(ThumbnailDecodeError::DimensionOverflow)?;
-        let byte_offset = pixel_offset
-            .checked_mul(4)
-            .and_then(|offset| usize::try_from(offset).ok())
-            .ok_or(ThumbnailDecodeError::DimensionOverflow)?;
-        let end = byte_offset
-            .checked_add(row_len)
-            .ok_or(ThumbnailDecodeError::DimensionOverflow)?;
-        let Some(row_bytes) = atlas.get(byte_offset..end) else {
-            return Err(ThumbnailDecodeError::RgbaLengthMismatch {
-                expected: end,
-                actual: atlas.len(),
-            }
-            .into());
-        };
-        rgba.extend_from_slice(row_bytes);
-    }
-
-    Ok(rgba)
 }
 
 #[derive(Debug, Error)]
@@ -279,6 +207,7 @@ pub enum ThumbnailError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn thumbnails_url_cache_keys_are_trimmed_and_distinct_from_other_sources() {

@@ -38,15 +38,13 @@ use index::{DemandEntry, DemandIndex, StartCandidate};
 use placeholders::PlaceholderStore;
 
 const DEFAULT_ESTIMATED_ITEMS: usize = 128;
-// Two media-pool widths hide the WorkerFinished -> pump round trip while
-// cancelled FIFO entries yield before doing I/O.
-const DEFAULT_MAX_IN_FLIGHT: usize = 32;
-// Rows release off-screen handles, leaving this cache as the memory ceiling.
-const DEFAULT_MEMORY_CACHE_BYTES: u64 = 256 * 1024 * 1024;
+const DEFAULT_MAX_IN_FLIGHT: usize = 8;
+// Rows and jobs may hold additional references outside this shared cache.
+const DEFAULT_MEMORY_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 const DEFAULT_DISK_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// Counts all in-flight jobs, including interactive ones. Background work
 /// only gets the slots left below this limit.
-const CACHE_ONLY_MAX_IN_FLIGHT: usize = 8;
+const CACHE_ONLY_MAX_IN_FLIGHT: usize = 2;
 
 type HandleCache = Cache<ThumbnailKey, ReadyThumbnail, ReadyThumbnailWeighter, DefaultHashBuilder>;
 
@@ -266,7 +264,7 @@ impl Manager {
                 continue;
             }
 
-            if let Some(ready) = self.cache.get(&key).cloned() {
+            if let Some(ready) = self.cached_ready(&key) {
                 immediate.push(Message::Delivered(Box::new(Delivery::ready(
                     set.owner,
                     set.generation,
@@ -303,6 +301,21 @@ impl Manager {
         }
         self.index.cancel_uninterested_work();
         immediate
+    }
+
+    fn cached_ready(&self, key: &ThumbnailKey) -> Option<ReadyThumbnail> {
+        use crate::media::thumbnail_worker::ThumbnailMode;
+        if let Some(ready) = self.cache.get(key) {
+            return Some(ready.clone());
+        }
+        let other = match key.mode() {
+            ThumbnailMode::Poster => ThumbnailMode::GridPlayback,
+            ThumbnailMode::GridPlayback => ThumbnailMode::Poster,
+            _ => return None,
+        };
+        self.cache
+            .get(&key.with_max_edge_and_mode(key.max_edge, other))?
+            .for_grid_key(key.clone())
     }
 
     fn complete_job(
@@ -490,8 +503,7 @@ impl Manager {
         self.disk_cache.clone()
     }
 
-    /// Scales the disk-cache eviction budget to the library so a full cache-only sweep
-    /// actually fits (the 256 MB default thrashes below library size).
+    /// Size the source tier for repeat visits as the user browses the library.
     pub(crate) fn scale_disk_cache_to_library(&self, addon_count: usize) {
         const PER_ADDON_BYTES: u64 = 1_310_720; // ~1.25 MiB decoded at 512px
         const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -1611,3 +1623,6 @@ mod tests {
         }))
     }
 }
+
+#[cfg(test)]
+mod profile;

@@ -46,9 +46,13 @@ fn update_message(state: &mut State, message: Message) -> Vec<Effect> {
             Vec::new()
         }
         Message::AnimationTick(now) => {
-            state.tick_visible_card_motion(now);
+            let changed = state.tick_visible_card_motion(now);
             state.tick_visible_animations(now);
-            Vec::new()
+            if changed {
+                vec![Effect::ThumbnailDemandsChanged]
+            } else {
+                Vec::new()
+            }
         }
         #[cfg(feature = "debug")]
         Message::DebugSubscribersAdjusted { workshop_id, delta } => {
@@ -104,7 +108,9 @@ fn apply_grid_message(state: &mut State, message: addon_grid::Message, effects: 
             effects.push(Effect::GridScrollAnchored(delta));
         }
         addon_grid::Message::CardHoverChanged(id, hovered) => {
-            state.set_card_hovered(&id, hovered);
+            if state.set_card_hovered(&id, hovered) {
+                effects.push(Effect::ThumbnailDemandsChanged);
+            }
         }
         message => {
             let follow_ups = addon_grid::apply(state.grid_mut(), message);
@@ -466,6 +472,7 @@ mod tests {
     #[test]
     fn window_unfocus_pauses_animated_thumbnails() {
         let mut state = State::default();
+        state.set_play_gifs_by_default(true);
         state.push_rows_for_test(
             vec![Row::for_test(42, "Animated", 10).with_ready_animation_for_test()],
             1,
@@ -536,7 +543,7 @@ mod tests {
         );
     }
     #[test]
-    fn empty_workshop_header_can_start_a_new_publish() {
+    fn empty_workshop_can_start_a_new_publish() {
         let mut state = State::default();
         let (generation, page) = state.begin_for_test();
         let _ = update(

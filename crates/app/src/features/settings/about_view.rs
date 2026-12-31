@@ -33,9 +33,6 @@ pub(super) fn view<'a>(state: &'a State, ctx: ViewCtx<'a>, compact: bool) -> Ele
                 tokens.typography.display_lg
             })
             .font(theme::styles::inter_font(font::Weight::Semibold)),
-        text(i18n.tr("settings-about-description"))
-            .size(tokens.typography.body_sm)
-            .color(tokens.colors.text_dim),
         text(platform)
             .size(tokens.typography.caption_xs)
             .color(tokens.colors.text_dim),
@@ -58,14 +55,9 @@ pub(super) fn view<'a>(state: &'a State, ctx: ViewCtx<'a>, compact: bool) -> Ele
                 tokens.colors.text.into(),
                 tokens.icon_size(29.0)
             ),
-            column![
-                text(i18n.tr("settings-about-github")).size(tokens.typography.body),
-                text("charles-mills / gmpublished")
-                    .size(tokens.typography.caption)
-                    .color(tokens.colors.text_dim),
-            ]
-            .spacing(tokens.space(3.0))
-            .width(Length::Fill),
+            text(i18n.tr("settings-about-github"))
+                .size(tokens.typography.body)
+                .width(Length::Fill),
             svg_icon(
                 assets::icons::context_link_out(),
                 tokens.colors.text_dim.into(),
@@ -106,14 +98,9 @@ pub(super) fn view<'a>(state: &'a State, ctx: ViewCtx<'a>, compact: bool) -> Ele
     .on_press_maybe(ready.then_some(Message::CopyDebugInfoRequested))
     .style(move |_, status| super::view::text_button_style(&tokens, status));
 
-    let debug_heading = column![
-        text(i18n.tr("settings-about-debug-title")).size(tokens.typography.body_sm),
-        text(i18n.tr("settings-about-debug-description"))
-            .size(tokens.typography.caption)
-            .color(tokens.colors.text_dim),
-    ]
-    .spacing(tokens.spacing.gap_xs)
-    .width(Length::Fill);
+    let debug_heading = text(i18n.tr("settings-about-debug-title"))
+        .size(tokens.typography.body_sm)
+        .width(Length::Fill);
     let debug_header: Element<'a, Message> = if compact {
         column![debug_heading, copy]
             .spacing(tokens.spacing.gap_sm)

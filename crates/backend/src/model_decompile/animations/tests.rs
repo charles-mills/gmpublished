@@ -4,6 +4,18 @@ use mdlc::{pipeline, qc};
 
 use super::*;
 
+#[test]
+fn quaternion_alignment_preserves_the_first_key_and_avoids_sign_flips() {
+    let first = [0.5, -0.5, 0.5, -0.5];
+    let opposite = first.map(|value| -value);
+    let half_turn = [0.5, 0.5, -0.5, -0.5];
+
+    assert_eq!(align_quaternion(first, None), first);
+    assert_eq!(align_quaternion(first, Some(first)), first);
+    assert_eq!(align_quaternion(opposite, Some(first)), first);
+    assert_eq!(align_quaternion(half_turn, Some(first)), half_turn);
+}
+
 pub(super) fn fixture(external: bool, sectioned: bool, delta: bool) -> tempfile::TempDir {
     fixture_with_delta_options(
         external,

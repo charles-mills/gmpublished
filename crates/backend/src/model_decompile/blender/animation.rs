@@ -56,18 +56,11 @@ pub(super) fn write(
                     };
                 }
                 translations.push(position(translation));
-                let mut quaternion = rotation(bone_math::quaternion_normalize(quaternion));
-                if let Some(previous) = rotations.last()
-                    && quaternion
-                        .iter()
-                        .zip(previous)
-                        .map(|(a, b)| a * b)
-                        .sum::<f32>()
-                        < 0.0
-                {
-                    quaternion = quaternion.map(|value| -value);
-                }
-                rotations.push(quaternion);
+                let quaternion = rotation(bone_math::quaternion_normalize(quaternion));
+                rotations.push(animations::align_quaternion(
+                    quaternion,
+                    rotations.last().copied(),
+                ));
             }
             let translation = output.floats(&translations, "VEC3", false, None)?;
             let quaternion = output.floats(&rotations, "VEC4", false, None)?;

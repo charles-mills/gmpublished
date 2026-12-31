@@ -88,6 +88,7 @@ impl App {
         self.install_macos_menu();
         Task::batch([
             self.chrome_strategy_apply_task(result.previous_chrome),
+            self.grid_thumbnail_demands(),
             library_refresh,
             workshop_language,
             self.refresh_ui_metrics_task(),
@@ -157,6 +158,11 @@ impl App {
         let workshop_language = self.sync_workshop_language_task();
         Task::batch([
             self.chrome_strategy_apply_task(previous),
+            if matches!(mutation, settings::SettingsMutation::PlayGifsByDefault(_)) {
+                self.grid_thumbnail_demands()
+            } else {
+                Task::none()
+            },
             workshop_language,
             display,
         ])

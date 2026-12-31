@@ -80,7 +80,7 @@ impl Row {
             input: ThumbnailInput::from_url(preview_url),
             logical_max_edge: SEARCH_THUMBNAIL_MAX_EDGE,
             priority,
-            capabilities: thumbnail_demand::DemandCapabilities::SURFACE,
+            capabilities: thumbnail_demand::DemandCapabilities::grid(false, false),
         })
     }
 

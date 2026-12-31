@@ -68,9 +68,13 @@ pub fn update(state: &mut State, message: Message) -> Vec<Effect> {
             effects
         }
         Message::AnimationTick(now) => {
-            state.tick_visible_card_motion(now);
+            let changed = state.tick_visible_card_motion(now);
             state.tick_visible_animations(now);
-            Vec::new()
+            if changed {
+                vec![Effect::ThumbnailDemandsChanged]
+            } else {
+                Vec::new()
+            }
         }
         Message::Grid(message) => grid_update(state, message),
     }
@@ -121,7 +125,9 @@ fn apply_grid_message(state: &mut State, message: addon_grid::Message, effects: 
             effects.push(Effect::GridScrollAnchored(delta));
         }
         addon_grid::Message::CardHoverChanged(id, hovered) => {
-            state.set_card_hovered(&id, hovered);
+            if state.set_card_hovered(&id, hovered) {
+                effects.push(Effect::ThumbnailDemandsChanged);
+            }
         }
         message => {
             let follow_ups = addon_grid::apply(state.grid_mut(), message);

@@ -48,48 +48,20 @@ fn lazy_preview_holds_only_first_decoded_frame_initially() -> Result<(), Box<dyn
     Ok(())
 }
 
+fn bake_gif_animation(bytes: &[u8], edge: u32) -> GifPreviewResult<Vec<GifPreviewFrame>> {
+    playback_frames(bytes, edge, AnimationBudget::DETAIL, &Default::default())
+}
+
 #[test]
-fn bakes_display_sprite_atlas_with_clips_and_timing() -> Result<(), Box<dyn std::error::Error>> {
-    let bytes = gif_bytes(&[(RED, 30), (GREEN, 120), (BLUE, 250)])?;
-
-    let baked = bake_gif_animation(&bytes, GIF_PREVIEW_MAX_EDGE)?;
-
-    assert_eq!(baked.frame_count(), 3);
-    assert_eq!(baked.tile_width(), 6);
-    assert_eq!(baked.tile_height(), 4);
-    assert_eq!(baked.columns(), 2);
-    assert_eq!(baked.rows(), 2);
-    assert_eq!(baked.atlas_width(), 12);
-    assert_eq!(baked.atlas_height(), 8);
-    assert_eq!(baked.atlas_byte_len(), 12 * 8 * 4);
-    assert_eq!(
-        baked.frame_clip(0),
-        Some(BakedAnimationFrameClip {
-            x: 0,
-            y: 0,
-            width: 6,
-            height: 4,
-        })
-    );
-    assert_eq!(
-        baked.frame_clip(2),
-        Some(BakedAnimationFrameClip {
-            x: 0,
-            y: 4,
-            width: 6,
-            height: 4,
-        })
-    );
-    assert_eq!(baked.total_duration(), Duration::from_millis(400));
-    assert_eq!(baked.frame_index_at(Duration::from_millis(0)), 0);
-    assert_eq!(baked.frame_index_at(Duration::from_millis(30)), 1);
-    assert_eq!(baked.frame_index_at(Duration::from_millis(149)), 1);
-    assert_eq!(baked.frame_index_at(Duration::from_millis(150)), 2);
-    assert_eq!(baked.frame_index_at(Duration::from_millis(400)), 0);
-
-    assert_eq!(atlas_pixel(&baked, 0, 0), RED);
-    assert_eq!(atlas_pixel(&baked, 6, 0), GREEN);
-    assert_eq!(atlas_pixel(&baked, 0, 4), BLUE);
+fn playback_keeps_individual_pixels_and_delays() -> Result<(), Box<dyn std::error::Error>> {
+    let expected = [(RED, 30), (GREEN, 120), (BLUE, 250)];
+    let frames = bake_gif_animation(&gif_bytes(&expected)?, GIF_PREVIEW_MAX_EDGE)?;
+    assert_eq!(frames.len(), expected.len());
+    for (frame, (color, delay)) in frames.iter().zip(expected) {
+        assert_eq!((frame.width(), frame.height()), (6, 4));
+        assert_eq!(frame.delay(), Duration::from_millis(delay.into()));
+        assert!(rgba_pixels(frame).iter().all(|pixel| *pixel == color));
+    }
     Ok(())
 }
 
@@ -117,8 +89,8 @@ fn bakes_steady_state_loop_fills_partial_first_frame() -> Result<(), Box<dyn std
 
     let baked = bake_gif_animation(&bytes, GIF_PREVIEW_MAX_EDGE)?;
 
-    assert_eq!(atlas_pixel(&baked, 0, 0), RED);
-    assert_eq!(atlas_pixel(&baked, 4, 0), GREEN);
+    assert_eq!(rgba_pixels(&baked[0])[0], RED);
+    assert_eq!(rgba_pixels(&baked[0])[4], GREEN);
     Ok(())
 }
 
@@ -134,32 +106,28 @@ fn decimation_caps_the_frame_count_and_preserves_playback_time()
     };
 
     let undecimated = bake_gif_animation(
-        &gif_bytes(&clip(BAKED_ANIMATION_MAX_FRAMES))?,
+        &gif_bytes(&clip(AnimationBudget::DETAIL.frames))?,
         GIF_PREVIEW_MAX_EDGE,
     )?;
     let decimated = bake_gif_animation(
-        &gif_bytes(&clip(BAKED_ANIMATION_MAX_FRAMES * 4))?,
+        &gif_bytes(&clip(AnimationBudget::DETAIL.frames * 4))?,
         GIF_PREVIEW_MAX_EDGE,
     )?;
 
-    assert_eq!(undecimated.frame_count(), BAKED_ANIMATION_MAX_FRAMES);
+    assert_eq!(undecimated.len(), AnimationBudget::DETAIL.frames);
+    assert_eq!(decimated.len(), AnimationBudget::DETAIL.frames);
     assert_eq!(
-        decimated.frame_count(),
-        BAKED_ANIMATION_MAX_FRAMES,
-        "the retained count is capped regardless of source length"
-    );
-    assert_eq!(
-        decimated.total_duration(),
-        undecimated.total_duration() * 4,
-        "dropped frames must hand their time to the frame that replaces them"
-    );
-    assert!(
         decimated
-            .cumulative_frame_times()
-            .windows(2)
-            .all(|times| times[0] < times[1]),
-        "every retained frame must advance the clock"
+            .iter()
+            .map(GifPreviewFrame::delay)
+            .sum::<Duration>(),
+        undecimated
+            .iter()
+            .map(GifPreviewFrame::delay)
+            .sum::<Duration>()
+            * 4
     );
+    assert!(decimated.iter().all(|frame| !frame.delay().is_zero()));
     Ok(())
 }
 
@@ -177,92 +145,40 @@ fn long_gif_bake_decimates_frames_and_merges_delays() -> Result<(), Box<dyn std:
 
     let baked = bake_gif_animation(&bytes, GIF_PREVIEW_MAX_EDGE)?;
 
-    assert_eq!(baked.frame_count(), BAKED_ANIMATION_MAX_FRAMES);
-    assert_eq!(baked.total_duration(), Duration::from_millis(700));
-    assert!(
-        baked
-            .cumulative_frame_times()
-            .windows(2)
-            .all(|times| times[0] < times[1])
+    assert_eq!(baked.len(), AnimationBudget::DETAIL.frames);
+    assert_eq!(
+        baked.iter().map(GifPreviewFrame::delay).sum::<Duration>(),
+        Duration::from_millis(700)
     );
+    assert!(baked.iter().all(|frame| !frame.delay().is_zero()));
     Ok(())
 }
 
 #[test]
-fn atlas_budget_edge_cap_budgets_the_whole_packed_grid() -> Result<(), Box<dyn std::error::Error>> {
-    // 26 frames pack into a 6x5 grid (30 tiles), so the cap must divide the
-    // budget by the grid, not the frame count: the per-frame answer would
-    // pack a ~19 MB atlas and overshoot the 16 MiB budget.
-    let cap = atlas_budget_edge_cap(26, BAKED_ANIMATION_MAX_ATLAS_BYTES)?;
-    assert_eq!(cap, 373);
-    let grid_bytes = |edge: usize| 30 * edge * edge * 4;
-    assert!(grid_bytes(cap as usize) <= BAKED_ANIMATION_MAX_ATLAS_BYTES);
-    assert!(grid_bytes(cap as usize + 1) > BAKED_ANIMATION_MAX_ATLAS_BYTES);
-    let per_frame_cap = (BAKED_ANIMATION_MAX_ATLAS_BYTES as u64 / (4 * 26)).isqrt() as usize;
-    assert!(grid_bytes(per_frame_cap) > BAKED_ANIMATION_MAX_ATLAS_BYTES);
-
-    assert!(
-        atlas_budget_edge_cap(BAKED_ANIMATION_MAX_FRAMES, BAKED_ANIMATION_MAX_ATLAS_BYTES)?
-            >= GIF_PREVIEW_MAX_EDGE,
-        "the atlas budget should not soften tiles below display resolution"
-    );
-    assert_eq!(
-        budgeted_tile_edge(
-            GIF_PREVIEW_MAX_EDGE,
-            BAKED_ANIMATION_MAX_FRAMES,
-            BAKED_ANIMATION_MAX_ATLAS_BYTES
-        )?,
-        GIF_PREVIEW_MAX_EDGE
-    );
-    Ok(())
-}
-
-#[test]
-fn budgeted_tile_edge_keeps_requested_edge_below_the_cap() -> Result<(), Box<dyn std::error::Error>>
-{
-    assert_eq!(
-        budgeted_tile_edge(64, 26, BAKED_ANIMATION_MAX_ATLAS_BYTES)?,
-        64
-    );
-    assert_eq!(
-        budgeted_tile_edge(512, 26, BAKED_ANIMATION_MAX_ATLAS_BYTES)?,
-        373
-    );
-    Ok(())
-}
-
-#[test]
-fn atlas_budget_edge_cap_never_exceeds_budget_after_rounding()
--> Result<(), Box<dyn std::error::Error>> {
-    for frame_count in 1..=BAKED_ANIMATION_MAX_FRAMES {
-        for budget in [4096, 65536, 1 << 20, BAKED_ANIMATION_MAX_ATLAS_BYTES] {
-            let cap = atlas_budget_edge_cap(frame_count, budget)? as usize;
-            let columns = atlas_columns(frame_count)? as usize;
-            let rows = atlas_rows(frame_count, atlas_columns(frame_count)?)? as usize;
-            assert!(
-                columns * rows * cap * cap * 4 <= budget,
-                "cap {cap} exceeds budget {budget} for {frame_count} frames"
-            );
+fn frame_budget_bounds_pixels_without_softening_small_images() {
+    for budget in [AnimationBudget::GRID, AnimationBudget::DETAIL] {
+        for count in 1..=GIF_SOURCE_MAX_FRAMES {
+            let edge = budget.edge(1536, count) as usize;
+            assert!(edge * edge * 4 * count.min(budget.frames) <= budget.bytes);
+            assert_eq!(budget.edge(256, count), 256);
         }
     }
-    Ok(())
 }
 
 #[test]
-fn over_budget_gif_bake_downscales_frames_to_fit_atlas_budget()
+fn both_budgets_keep_loop_duration_when_resizing_and_skipping_frames()
 -> Result<(), Box<dyn std::error::Error>> {
-    // 26 frames of 700x500 at a 1024 px request would pack a ~59 MB atlas.
-    let frames = (0..26_u8)
-        .map(|index| ([index, 128, 64, 255], 20))
-        .collect::<Vec<_>>();
-    let bytes = gif_bytes_with_size(700, 500, &frames)?;
-
-    let baked = bake_gif_animation(&bytes, 1024)?;
-
-    assert_eq!(baked.frame_count(), 26);
-    assert!(baked.atlas_byte_len() <= BAKED_ANIMATION_MAX_ATLAS_BYTES);
-    assert_eq!(baked.tile_width(), 373);
-    assert_eq!(baked.tile_height(), 266);
+    let bytes = gif_bytes_with_size(700, 500, &[(BLUE, 20); 26])?;
+    for budget in [AnimationBudget::GRID, AnimationBudget::DETAIL] {
+        let frames = playback_frames(&bytes, 1024, budget, &Default::default())?;
+        assert_eq!(frames.len(), 26.min(budget.frames));
+        assert_eq!(frames[0].width(), budget.edge(1024, 26));
+        assert!(decoded_byte_len(&frames) <= budget.bytes);
+        assert_eq!(
+            frames.iter().map(GifPreviewFrame::delay).sum::<Duration>(),
+            Duration::from_millis(520)
+        );
+    }
     Ok(())
 }
 
@@ -533,13 +449,6 @@ fn gif_bytes(frames: &[([u8; 4], u32)]) -> GifPreviewResult<Vec<u8>> {
     gif_bytes_with_size(6, 4, frames)
 }
 
-fn atlas_pixel(baked: &BakedAnimation, x: u32, y: u32) -> [u8; 4] {
-    let index = rgba_index(baked.atlas_width(), x, y).expect("test pixel should fit");
-    baked.atlas_rgba_bytes()[index..index + 4]
-        .try_into()
-        .expect("test pixel should contain four bytes")
-}
-
 fn gif_with_logical_screen_and_tiny_frame_bytes(width: u16, height: u16) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(35);
     bytes.extend_from_slice(b"GIF89a");
@@ -681,8 +590,8 @@ fn a_gif_with_more_source_frames_than_the_cap_is_refused_by_every_walk()
     let bytes = gif_bytes_with_size(1, 1, &under)?;
     assert_eq!(gif_frame_delays(&bytes)?.len(), GIF_SOURCE_MAX_FRAMES);
     assert_eq!(
-        bake_gif_animation(&bytes, GIF_PREVIEW_MAX_EDGE)?.frame_count(),
-        BAKED_ANIMATION_MAX_FRAMES
+        bake_gif_animation(&bytes, GIF_PREVIEW_MAX_EDGE)?.len(),
+        AnimationBudget::DETAIL.frames
     );
 
     let bytes = gif_bytes_with_size(1, 1, &over)?;

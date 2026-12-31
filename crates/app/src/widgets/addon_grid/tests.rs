@@ -384,6 +384,7 @@ fn layout_cache_recomputes_only_for_items_width_and_columns() {
         &state,
         &Tokens::for_variant(ThemeVariant::Light),
         "test-grid",
+        None,
     );
     assert_eq!(state.layout_cache_generation(), Generation::from_raw(3));
 
@@ -709,7 +710,7 @@ fn display_change_reconciles_hover_using_the_new_column_geometry() {
 #[ignore = "opt-in visual fixtures; requires a headless graphics backend"]
 fn capture_adaptive_gallery_fixtures() {
     use crate::bridge::UiDensity;
-    use iced::widget::{column, container, image, row, text};
+    use iced::widget::{container, image, text};
     use iced::{Color, Length};
     use std::borrow::Cow;
 
@@ -782,8 +783,7 @@ fn capture_adaptive_gallery_fixtures() {
         let mut state = State::default();
         let _ = state.set_metrics(&tokens.layout());
         let gutter = tokens.spacing.pad;
-        let content_height =
-            height as f32 - 2.0 * gutter - tokens.typography.title_lg * 1.3 - tokens.spacing.gap;
+        let content_height = height as f32 - 2.0 * gutter;
         let _ = apply(
             &mut state,
             Message::ViewportResized((width as f32 - 2.0 * gutter) as u32, content_height as u32),
@@ -822,29 +822,14 @@ fn capture_adaptive_gallery_fixtures() {
                 })
                 .collect(),
         );
-        let frame = container(
-            column![
-                row![
-                    text("My Workshop").size(tokens.typography.title_lg),
-                    text(count.to_string())
-                        .size(tokens.typography.body)
-                        .color(Color::from(tokens.colors.text_dim))
-                ]
-                .spacing(tokens.spacing.gap_sm)
-                .align_y(iced::Center),
-                super::view(&state, &tokens, "gallery-capture"),
-            ]
-            .spacing(tokens.spacing.gap)
+        let frame = container(super::view(&state, &tokens, "gallery-capture", None))
+            .padding(gutter)
             .width(Length::Fill)
-            .height(Length::Fill),
-        )
-        .padding(gutter)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(Color::from(tokens.colors.bg).into()),
-            ..Default::default()
-        });
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Color::from(tokens.colors.bg).into()),
+                ..Default::default()
+            });
         let mut simulation = iced_test::Simulator::<Message>::with_size(
             settings(),
             (width as f32, height as f32),

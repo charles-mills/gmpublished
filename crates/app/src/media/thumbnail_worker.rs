@@ -182,10 +182,13 @@ pub fn run_prepared_thumbnail_request(
     profile: FetchProfile,
     cancellation: &ThumbnailCancellation,
 ) -> ThumbnailResult<ThumbnailWorkerOutcome<PreparedThumbnail>> {
-    Ok(
-        run_thumbnail_request(disk_cache, request, profile, cancellation)?
-            .map(PreparedThumbnail::from_thumbnail),
-    )
+    let result = run_thumbnail_request(disk_cache, request, profile, cancellation)?
+        .map(|thumbnail| PreparedThumbnail::prepare(thumbnail, request.key().mode(), cancellation));
+    Ok(if cancellation.is_cancelled() {
+        ThumbnailWorkerOutcome::Cancelled
+    } else {
+        result
+    })
 }
 
 fn finish_fresh_decode(mut thumbnail: Thumbnail, key: &ThumbnailKey) -> Thumbnail {

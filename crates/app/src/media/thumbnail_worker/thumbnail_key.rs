@@ -14,6 +14,10 @@ const FNV1A64_PRIME: u64 = 0x0000_0100_0000_01b3;
 pub enum ThumbnailMode {
     #[default]
     Animated,
+    // Grid variants share the same still-image disk file as Animated. GIFs
+    // live in the source tier. Distinct in-memory keys isolate playback.
+    Poster,
+    GridPlayback,
     Static,
 }
 

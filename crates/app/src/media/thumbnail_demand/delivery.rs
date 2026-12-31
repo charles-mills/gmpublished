@@ -49,11 +49,26 @@ pub struct ReadyThumbnail {
     handle: image::Handle,
     metadata: ThumbnailMetadata,
     animation: Option<ReadyAnimation>,
+    pub(crate) deferred: bool,
     thumbhash: Option<Arc<[u8]>>,
     byte_len: usize,
 }
 
 impl ReadyThumbnail {
+    pub(super) fn for_grid_key(&self, key: ThumbnailKey) -> Option<Self> {
+        // A still can satisfy either request. Never substitute a poster for playback.
+        if self.deferred {
+            return None;
+        }
+        let mut ready = self.clone();
+        ready.key = key;
+        if let Some(animation) = ready.animation.take() {
+            ready.deferred = true;
+            ready.byte_len -= animation.byte_len;
+        }
+        Some(ready)
+    }
+
     pub fn key(&self) -> &ThumbnailKey {
         &self.key
     }
@@ -83,6 +98,7 @@ impl ReadyThumbnail {
             handle,
             metadata,
             animation: None,
+            deferred: false,
             thumbhash: None,
             byte_len,
         }
@@ -106,7 +122,7 @@ impl fmt::Debug for ReadyThumbnail {
 
 #[derive(Clone)]
 pub struct ReadyAnimation {
-    frames: Vec<ReadyAnimationFrame>,
+    frames: Arc<[ReadyAnimationFrame]>,
     byte_len: usize,
 }
 
@@ -241,6 +257,8 @@ pub(super) fn ready_thumbnail(key: ThumbnailKey, thumbnail: &PreparedThumbnail) 
         Bytes::from_owner(thumbnail.thumbnail().rgba_arc()),
     );
     ReadyThumbnail {
+        deferred: key.mode() == crate::media::thumbnail_worker::ThumbnailMode::Poster
+            && thumbnail.thumbnail().animation().is_some(),
         key,
         handle,
         metadata,
@@ -266,11 +284,7 @@ fn ready_animation(animation: &PreparedAnimation) -> ReadyAnimation {
 
 fn ready_animation_frame(frame: &PreparedAnimationFrame) -> ReadyAnimationFrame {
     ReadyAnimationFrame {
-        handle: image::Handle::from_rgba(
-            frame.width(),
-            frame.height(),
-            Bytes::from_owner(frame.rgba_arc()),
-        ),
+        handle: image::Handle::from_rgba(frame.width(), frame.height(), frame.pixels()),
         delay: frame.delay(),
     }
 }
