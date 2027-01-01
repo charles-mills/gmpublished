@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "gmpublished"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arc-swap",
  "block2 0.6.2",
@@ -1564,7 +1564,7 @@ dependencies = [
 
 [[package]]
 name = "gmpublished-backend"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arc-swap",
  "crc32fast",
@@ -1593,7 +1593,7 @@ dependencies = [
 
 [[package]]
 name = "gmpublished-domain"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "bytemuck",
  "log",
