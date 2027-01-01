@@ -91,10 +91,10 @@ fn normalize_or_up(v: Vec3) -> Vec3 {
 }
 
 /// Source is Z-up.
-pub(super) const SOURCE_UP: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+const SOURCE_UP: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
 /// Right-handed look-at, column-major.
-pub(super) fn look_at(eye: Vec3, center: Vec3, up: Vec3) -> [[f32; 4]; 4] {
+fn look_at(eye: Vec3, center: Vec3, up: Vec3) -> [[f32; 4]; 4] {
     let f = normalize_or_up(center - eye);
     let s = normalize_or_up(f.cross(up));
     let u = s.cross(f);
@@ -107,7 +107,7 @@ pub(super) fn look_at(eye: Vec3, center: Vec3, up: Vec3) -> [[f32; 4]; 4] {
 }
 
 /// Right-handed perspective with reversed wgpu [0, 1] clip-space depth.
-pub(super) fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> [[f32; 4]; 4] {
+fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> [[f32; 4]; 4] {
     let f = 1.0 / (fov_y * 0.5).tan();
     let range = far - near;
     [
@@ -118,7 +118,7 @@ pub(super) fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> [[f32
     ]
 }
 
-pub(super) fn mat_mul(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
+fn mat_mul(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
     let mut out = [[0.0_f32; 4]; 4];
     for (column, out_column) in out.iter_mut().enumerate() {
         for row in 0..4 {

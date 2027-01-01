@@ -4,7 +4,7 @@ use iced::widget::{
     Space, button, checkbox, column, container, image, pane_grid, progress_bar, row, scrollable,
     sensor, stack, text,
 };
-use iced::{Center, Color, ContentFit, Element, Font, Length, Padding, border};
+use iced::{Center, Color, ContentFit, Element, Font, Length, Padding};
 
 use crate::{
     assets,
@@ -21,10 +21,9 @@ use crate::{
 
 use super::{Message, State};
 use crate::media::preview_model::{
-    CodeLine, InfoReason, PreviewContent, PreviewData, PreviewRequest, RelatedPreviewKind,
+    CodeLine, InfoReason, ModelPreview, PreviewContent, PreviewData, PreviewRequest,
+    RelatedPreviewKind,
 };
-use crate::media::preview_model::{ModelPreview, ParticlePreview};
-use gmpublished_domain::particles::SupportLevel;
 
 fn count_text(count: impl std::fmt::Display) -> String {
     count.to_string()
@@ -260,9 +259,6 @@ fn preview_content<'a>(
         PreviewContent::Audio { duration_secs, .. } => audio_preview(state, *duration_secs, ctx),
         PreviewContent::Model(model) => {
             model_preview(state, data, model, ctx, show_inspector, content_width)
-        }
-        PreviewContent::Particle(preview) => {
-            particle_preview(state, data, preview, ctx, show_inspector, content_width)
         }
         PreviewContent::Info { reason } => info_preview(data, *reason, ctx),
     }
@@ -775,247 +771,6 @@ fn model_inspector_rows<'a>(
     .width(Length::Fill);
 
     rows.into()
-}
-
-fn particle_preview<'a>(
-    state: &'a State,
-    data: &'a PreviewData,
-    preview: &'a std::sync::Arc<ParticlePreview>,
-    ctx: ViewCtx<'a>,
-    show_inspector: bool,
-    content_width: f32,
-) -> Element<'a, Message> {
-    let tokens = *ctx.tokens;
-    let viewer = || {
-        container(
-            iced::widget::shader(super::particles3d::ParticleViewer {
-                preview: std::sync::Arc::clone(preview),
-                content_id: data.content_id(),
-                system_index: state.particle_system(),
-                playing: state.particle_playing(),
-                speed: state.particle_speed(),
-                restart_epoch: state.particle_restart_epoch(),
-                pose: state.orbit_pose(),
-                control_points: state.particle_control_points(),
-            })
-            .width(Length::Fill)
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .clip(true)
-        .style(move |_| theme::styles::file_preview_body_well(&tokens))
-        .into()
-    };
-
-    if !show_inspector {
-        return viewer();
-    }
-
-    let inspector = || {
-        container(
-            scrollable(
-                column![
-                    particle_selectors(state, preview, ctx),
-                    particle_inspector_rows(state, data, preview, ctx)
-                ]
-                .spacing(tokens.spacing.gap_sm),
-            )
-            .style(move |_, status| theme::styles::scrollbar(&tokens, status)),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(tokens.spacing.pad)
-        .style(move |_| theme::styles::file_preview_body_well(&tokens))
-        .into()
-    };
-
-    resizable_inspector(state, &tokens, content_width, viewer, inspector)
-}
-
-const PARTICLE_SPEED_OPTIONS: [f32; 5] = [0.1, 0.25, 0.5, 1.0, 2.0];
-
-fn particle_speed_choices() -> Vec<IndexedChoice> {
-    PARTICLE_SPEED_OPTIONS
-        .iter()
-        .enumerate()
-        .map(|(index, speed)| IndexedChoice {
-            index,
-            label: format!("{speed}\u{d7}"),
-        })
-        .collect()
-}
-
-fn particle_selectors<'a>(
-    state: &'a State,
-    preview: &'a ParticlePreview,
-    ctx: ViewCtx<'a>,
-) -> Element<'a, Message> {
-    let tokens = *ctx.tokens;
-    let i18n = ctx.i18n;
-    let mut selectors = column![].spacing(tokens.spacing.gap_xs).width(Length::Fill);
-
-    if preview.systems.len() > 1 {
-        let options = indexed_choices(preview.systems.len(), |index| {
-            preview.systems[index].name.clone()
-        });
-        selectors = selectors.push(selector_row(
-            i18n.tr("file-preview-particle-system"),
-            options,
-            Some(state.particle_system()),
-            |choice| Message::ParticleSystemSelected(choice.index),
-            &tokens,
-        ));
-    }
-
-    let speed_options = particle_speed_choices();
-    let selected_speed = PARTICLE_SPEED_OPTIONS
-        .iter()
-        .position(|speed| (speed - state.particle_speed()).abs() < 1e-3);
-    selectors = selectors.push(selector_row(
-        i18n.tr("file-preview-particle-speed"),
-        speed_options,
-        selected_speed,
-        |choice| Message::ParticleSpeedSelected(PARTICLE_SPEED_OPTIONS[choice.index]),
-        &tokens,
-    ));
-
-    let play_label = if state.particle_playing() {
-        i18n.tr("file-preview-audio-pause")
-    } else {
-        i18n.tr("file-preview-audio-play")
-    };
-    let playback_button = |label: String, message: Message| {
-        full_width_action(label, message, tokens.typography.body_sm, &tokens)
-    };
-    selectors = selectors.push(
-        row![
-            playback_button(play_label, Message::ParticlePlayToggled),
-            playback_button(
-                i18n.tr("file-preview-particle-restart"),
-                Message::ParticleRestartRequested
-            ),
-        ]
-        .spacing(tokens.spacing.gap_sm)
-        .width(Length::Fill),
-    );
-
-    selectors.into()
-}
-
-fn particle_inspector_rows<'a>(
-    state: &'a State,
-    data: &'a PreviewData,
-    preview: &'a ParticlePreview,
-    ctx: ViewCtx<'a>,
-) -> Element<'a, Message> {
-    let tokens = *ctx.tokens;
-    let i18n = ctx.i18n;
-    let resolved = preview
-        .materials
-        .iter()
-        .filter(|slot| slot.texture.is_some())
-        .count();
-    let mut rows = column![
-        info_row(
-            i18n.tr("file-preview-path"),
-            data.entry_path.as_str(),
-            &tokens
-        ),
-        info_row(
-            i18n.tr("file-preview-size"),
-            format_bytes(data.size_bytes, i18n),
-            &tokens
-        ),
-        info_row(
-            i18n.tr("file-preview-particle-systems"),
-            preview.systems.len().to_string(),
-            &tokens
-        ),
-        info_row(
-            i18n.tr("file-preview-model-materials"),
-            format!("{resolved}/{}", preview.materials.len()),
-            &tokens
-        ),
-    ]
-    .spacing(tokens.spacing.gap_sm)
-    .width(Length::Fill);
-
-    if let Some(coverage) = preview
-        .systems
-        .get(state.particle_system())
-        .map(|system| &system.coverage)
-        .filter(|coverage| !coverage.is_empty())
-    {
-        rows = rows.push(
-            text(i18n.tr("file-preview-particle-fidelity"))
-                .size(tokens.typography.body_sm)
-                .font(Font {
-                    weight: iced::font::Weight::Bold,
-                    ..Font::default()
-                }),
-        );
-        for entry in coverage {
-            rows = rows.push(coverage_row(entry, ctx));
-        }
-    }
-
-    rows = rows.push(Space::new().height(tokens.spacing.gap));
-    rows = rows.push(full_width_action(
-        i18n.tr("file-preview-extract"),
-        Message::ExtractRequested,
-        tokens.typography.body,
-        &tokens,
-    ));
-
-    rows.into()
-}
-
-fn coverage_row<'a>(
-    entry: &'a gmpublished_domain::particles::CoverageEntry,
-    ctx: ViewCtx<'a>,
-) -> Element<'a, Message> {
-    let tokens = *ctx.tokens;
-    let i18n = ctx.i18n;
-    let (dot_color, level_key) = match entry.level {
-        SupportLevel::Full => (
-            Color::from_rgb(0.30, 0.78, 0.42),
-            "file-preview-particle-level-full",
-        ),
-        SupportLevel::Approximate => (
-            Color::from_rgb(0.95, 0.75, 0.25),
-            "file-preview-particle-level-approximate",
-        ),
-        SupportLevel::PreviewInert => (
-            Color::from_rgb(0.55, 0.55, 0.55),
-            "file-preview-particle-level-inert",
-        ),
-        SupportLevel::Unsupported => (
-            Color::from_rgb(0.90, 0.35, 0.32),
-            "file-preview-particle-level-unsupported",
-        ),
-    };
-    let dot = container(Space::new().width(8.0).height(8.0)).style(move |_| {
-        iced::widget::container::Style {
-            background: Some(dot_color.into()),
-            border: border::rounded(4.0),
-            ..iced::widget::container::Style::default()
-        }
-    });
-    tooltip_widget::below(
-        row![
-            dot,
-            text(entry.function.as_str())
-                .size(tokens.typography.caption)
-                .color(Color::from(tokens.colors.text_dim))
-                .wrapping(text::Wrapping::None),
-        ]
-        .align_y(Center)
-        .spacing(tokens.spacing.gap_sm),
-        i18n.tr(level_key),
-        &tokens,
-        tokens.dims.tooltip_max_width,
-    )
 }
 
 fn resizable_inspector<'a>(

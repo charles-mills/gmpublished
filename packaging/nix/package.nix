@@ -105,6 +105,8 @@ rustPlatform.buildRustPackage {
     fileset = lib.fileset.unions [
       ../../Cargo.lock
       ../../Cargo.toml
+      ../../LICENSE
+      ../../THIRD-PARTY-NOTICES.md
       ../../crates
       ../../packaging/icons
       ../../packaging/linux
@@ -152,6 +154,7 @@ rustPlatform.buildRustPackage {
 
   postInstall =
     lib.optionalString stdenv.hostPlatform.isLinux ''
+      install -Dm0644 -t "$out/share/doc/${pname}" LICENSE THIRD-PARTY-NOTICES.md
       install -Dm0644 packaging/steam/redistributable/linux/libsteam_api.so \
         "$out/lib/libsteam_api.so"
       install -Dm0644 packaging/icons/128x128.png \
@@ -170,6 +173,7 @@ rustPlatform.buildRustPackage {
       contents="$app/Contents"
 
       mkdir -p "$contents/MacOS" "$contents/Resources"
+      install -m0644 LICENSE THIRD-PARTY-NOTICES.md "$contents/Resources/"
       mv "$out/bin/${pname}" "$contents/MacOS/${pname}"
       mv "$out/lib/libsteam_api.dylib" "$contents/MacOS/libsteam_api.dylib"
       rmdir "$out/lib"

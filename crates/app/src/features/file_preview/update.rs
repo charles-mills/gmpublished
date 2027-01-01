@@ -70,26 +70,6 @@ pub fn update(state: &mut State, message: Message) -> Vec<Effect> {
             state.set_orbit_pose(pose);
             Vec::new()
         }
-        Message::ParticleSystemSelected(index) => {
-            state.select_particle_system(index);
-            Vec::new()
-        }
-        Message::ParticlePlayToggled => {
-            state.toggle_particle_playing();
-            Vec::new()
-        }
-        Message::ParticleRestartRequested => {
-            state.request_particle_restart();
-            Vec::new()
-        }
-        Message::ParticleSpeedSelected(speed) => {
-            state.set_particle_speed(speed);
-            Vec::new()
-        }
-        Message::ParticleControlPointChanged { index, position } => {
-            state.set_particle_control_point(index, position);
-            Vec::new()
-        }
         Message::InspectorResized { split, ratio } => {
             state.resize_inspector(split, ratio);
             Vec::new()

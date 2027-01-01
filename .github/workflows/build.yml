@@ -54,7 +54,7 @@ jobs:
             desktop-file-utils \
             file \
             pkg-config \
-            zip
+            xz-utils
 
       - name: Restore Cargo sources
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -90,6 +90,14 @@ jobs:
       - name: Package Debian archive
         run: cargo packager --release --config packaging/Packager.linux.toml
 
+      # cargo-packager only writes gzip members.
+      - name: Recompress Debian archive
+        run: |
+          deb="$(find target/packager -type f -name '*.deb' -print -quit)"
+          test -n "$deb"
+          dpkg-deb --raw-extract "$deb" "$RUNNER_TEMP/deb-root"
+          dpkg-deb --root-owner-group -Zxz -z9 -Sextreme --build "$RUNNER_TEMP/deb-root" "$deb"
+
       - name: Install linuxdeploy
         run: |
           curl --fail --location --retry 3 \
@@ -123,7 +131,7 @@ jobs:
           test -n "$appimage"
           test -n "$deb"
 
-          root=artifacts/linux/zip-root
+          root=artifacts/linux/archive-root
           mkdir -p "$root/share/applications" \
                    "$root/share/mime/packages" \
                    "$root/share/icons/hicolor/32x32/apps" \
@@ -151,8 +159,10 @@ jobs:
             <(dpkg-deb --fsys-tarfile "$deb" \
               | tar -xOf - --wildcards '*usr/share/applications/gmpublished.desktop')
 
-          (cd "$root" && zip -r "../gmpublished-${artifact_version}-x86_64-linux.zip" \
-            gmpublished libsteam_api.so LICENSE THIRD-PARTY-NOTICES.md share)
+          tar --create --directory "$root" --owner=0 --group=0 --numeric-owner --sort=name \
+            --use-compress-program='xz --x86 --lzma2=preset=9e' \
+            --file "artifacts/linux/gmpublished-${artifact_version}-x86_64-linux.tar.xz" \
+            gmpublished libsteam_api.so LICENSE THIRD-PARTY-NOTICES.md share
 
           cp "$appimage" "artifacts/linux/gmpublished-${artifact_version}-x86_64.AppImage"
           cp "$deb" "artifacts/linux/gmpublished-${artifact_version}-x86_64-linux.deb"

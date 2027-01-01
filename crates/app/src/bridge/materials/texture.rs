@@ -286,9 +286,3 @@ pub(super) fn bc_supported() -> bool {
         .unwrap_or(false)
     })
 }
-
-#[cfg(test)]
-pub(super) fn bc_supported() -> bool {
-    // Tests opt into BC payloads explicitly; adapter discovery needs a real GPU.
-    false
-}

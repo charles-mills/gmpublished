@@ -16,8 +16,7 @@ use rodio::Source as _;
 use crate::bridge::materials::{MaterialResolver, RenderMode};
 use crate::media::preview_model::{
     InfoReason, MAX_PREVIEW_LINES, MaterialSlot, ModelPreview, ModelStats, PHY_DEBUG_MATERIAL_NAME,
-    ParticleMaterialSlot, ParticlePreview, ParticleSystemInfo, PreviewContent, PreviewData,
-    PreviewLoadError, PreviewRequest, RenderScene, normalize_particle_material,
+    PreviewContent, PreviewData, PreviewLoadError, PreviewRequest, RenderScene,
 };
 use crate::theme::Tokens;
 
@@ -41,7 +40,6 @@ const TEXT_TOO_LARGE_BYTES: usize = 4 * 1024 * 1024;
 const IMAGE_TOO_LARGE_BYTES: usize = 32 * 1024 * 1024;
 const FONT_TOO_LARGE_BYTES: usize = 8 * 1024 * 1024;
 const AUDIO_TOO_LARGE_BYTES: usize = 64 * 1024 * 1024;
-const PARTICLE_TOO_LARGE_BYTES: usize = 16 * 1024 * 1024;
 const PHY_DEBUG_TRIANGLE_CAP: usize = 1_000_000;
 
 pub fn load_preview(
@@ -156,7 +154,6 @@ fn preview_data_from_bytes_inner(
         PreviewClass::Font => font_preview_data(request, bytes, tokens),
         PreviewClass::Audio => audio_preview_data(request, bytes),
         PreviewClass::Model => model_preview_data(request, bytes, gmod_dir),
-        PreviewClass::Particle => particle_preview_data(request, bytes, gmod_dir),
         PreviewClass::Info => info_preview_data(request, InfoReason::Binary),
     };
     data.related_preview = related_preview_target(request, bytes);
@@ -373,101 +370,6 @@ fn preview_material_resolver(
     MaterialResolver::new(request.archive.clone(), gmod_dir)
         .with_decoded_texture_max_dimension(4096)
         .with_decoded_texture_budget(Arc::new(DecodedTextureBudget::new(512 * 1024 * 1024)))
-}
-
-fn particle_preview_data(
-    request: &PreviewRequest,
-    bytes: &[u8],
-    gmod_dir: Option<std::path::PathBuf>,
-) -> PreviewData {
-    use gmpublished_domain::particles::ParticleEngine;
-    use gmpublished_domain::scene::pcf;
-
-    if !request.bypass_size_limits && bytes.len() > PARTICLE_TOO_LARGE_BYTES {
-        return info_preview_data(request, InfoReason::TooLarge);
-    }
-    let file = match pcf::parse_pcf(bytes) {
-        Ok(file) => file,
-        Err(error) => {
-            log::debug!(
-                "file preview particle parse failed for {}: {error}",
-                request.entry_path
-            );
-            return info_preview_data(request, InfoReason::DecodeFailed);
-        }
-    };
-    if file.systems.is_empty() {
-        return info_preview_data(request, InfoReason::DecodeFailed);
-    }
-
-    let systems: Vec<ParticleSystemInfo> = (0..file.systems.len())
-        .filter_map(|index| {
-            let engine = ParticleEngine::new(&file, index, 0)?;
-            Some(ParticleSystemInfo {
-                name: file.systems[index].name.clone(),
-                coverage: engine.coverage_summary(),
-                highest_control_point: engine.highest_control_point(),
-            })
-        })
-        .collect();
-    if systems.is_empty() {
-        return info_preview_data(request, InfoReason::DecodeFailed);
-    }
-
-    let mut material_names: Vec<String> = file
-        .systems
-        .iter()
-        .filter_map(|system| system.material())
-        .map(normalize_particle_material)
-        .filter(|name| !name.is_empty())
-        .collect();
-    material_names.sort();
-    material_names.dedup();
-
-    let resolver = preview_material_resolver(request, gmod_dir).with_bc_textures_disabled();
-    let materials = material_names
-        .into_iter()
-        .map(|name| {
-            let resolved = resolver.resolve_primary(&[], &name);
-            let sheet = resolved
-                .as_ref()
-                .and_then(|_| particle_sprite_sheet(&resolver, &name));
-            ParticleMaterialSlot {
-                name,
-                texture: resolved
-                    .as_ref()
-                    .map(|material| Arc::clone(&material.texture)),
-                additive: resolved
-                    .as_ref()
-                    .is_some_and(|material| material.render_mode == RenderMode::Additive),
-                sheet,
-            }
-        })
-        .collect();
-
-    PreviewData::from_request(
-        request,
-        PreviewContent::Particle(Arc::new(ParticlePreview {
-            file,
-            systems,
-            materials,
-        })),
-    )
-}
-
-fn particle_sprite_sheet(
-    resolver: &MaterialResolver,
-    material: &str,
-) -> Option<Arc<vformats::vtf::SpriteSheet>> {
-    let vmt_bytes = resolver.entry_bytes(&format!("materials/{material}.vmt"))?;
-    let vmt_text = String::from_utf8_lossy(&vmt_bytes);
-    let document = vformats::vmt::parse(&vmt_text, &vformats::Limits::default()).ok()?;
-    let base = document.basetexture()?;
-    let vtf_bytes = resolver.entry_bytes(&format!("materials/{base}.vtf"))?;
-    let texture = vformats::vtf::parse(&vtf_bytes, &vformats::Limits::default()).ok()?;
-    texture
-        .sprite_sheet(&vformats::Limits::default())
-        .map(Arc::new)
 }
 
 fn model_preview_data(

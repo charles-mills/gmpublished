@@ -15,8 +15,8 @@ mod texture;
 
 pub use texture::decode_vtf_rgba;
 use texture::{
-    bc_supported, decode_vtf_rgba_max, downscale_resolved_texture, force_opaque_alpha,
-    resolved_bc_texture, with_generated_mip_chain,
+    decode_vtf_rgba_max, downscale_resolved_texture, force_opaque_alpha, resolved_bc_texture,
+    with_generated_mip_chain,
 };
 #[cfg(test)]
 use texture::{
@@ -213,7 +213,8 @@ impl RenderMode {
 struct ResolverConfig {
     decoded_texture_max_dimension: Option<u32>,
     decoded_texture_budget: Option<Arc<DecodedTextureBudget>>,
-    bc_textures: BcTextures,
+    #[cfg(test)]
+    bc_textures: bool,
 }
 
 #[derive(Debug)]
@@ -225,15 +226,6 @@ struct ResolverShared {
     sibling_gmas: OnceLock<SiblingGmaIndex>,
     game_vpks: OnceLock<Vec<VpkArchive>>,
     decoded_texture_cache: Mutex<HashMap<DecodedTextureCacheKey, Arc<ResolvedTexture>>>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum BcTextures {
-    IfGpuSupports,
-    /// Skybox and PHY uploads require RGBA, even when the GPU supports BC textures.
-    Never,
-    #[cfg(test)]
-    Forced(bool),
 }
 
 pub struct MaterialResolver {
@@ -378,7 +370,8 @@ impl MaterialResolver {
             config: ResolverConfig {
                 decoded_texture_max_dimension: None,
                 decoded_texture_budget: None,
-                bc_textures: BcTextures::IfGpuSupports,
+                #[cfg(test)]
+                bc_textures: false,
             },
             shared: Arc::new(ResolverShared {
                 addon: addon.into_preview_archive_source(),
@@ -406,20 +399,10 @@ impl MaterialResolver {
         })
     }
 
-    pub(crate) fn with_bc_textures_disabled(&self) -> Self {
-        self.variant(ResolverConfig {
-            bc_textures: BcTextures::Never,
-            ..self.config.clone()
-        })
-    }
-
     #[cfg(test)]
     fn with_bc_texture_support(&self, supported: bool) -> Self {
         self.variant(ResolverConfig {
-            bc_textures: match self.config.bc_textures {
-                BcTextures::Never => BcTextures::Never,
-                BcTextures::IfGpuSupports | BcTextures::Forced(_) => BcTextures::Forced(supported),
-            },
+            bc_textures: supported,
             ..self.config.clone()
         })
     }
@@ -640,11 +623,13 @@ impl MaterialResolver {
     }
 
     fn bc_textures_enabled(&self) -> bool {
-        match self.config.bc_textures {
-            BcTextures::IfGpuSupports => bc_supported(),
-            BcTextures::Never => false,
-            #[cfg(test)]
-            BcTextures::Forced(supported) => supported,
+        #[cfg(test)]
+        {
+            self.config.bc_textures
+        }
+        #[cfg(not(test))]
+        {
+            texture::bc_supported()
         }
     }
 

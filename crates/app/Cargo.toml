@@ -74,6 +74,7 @@ lzma-rust2 = { workspace = true, features = ["encoder"] }
 gmpublished-backend = { path = "../backend", features = ["test-support"] }
 iced_test = "0.14.0"
 iced_runtime = "0.14.0"
+walkdir.workspace = true
 lzma-rust2 = { workspace = true, features = ["encoder"] }
 
 [lints]

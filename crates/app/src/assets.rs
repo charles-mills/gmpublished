@@ -279,6 +279,28 @@ mod tests {
 
     use super::{fonts, images};
 
+    /// The vendored renderers drop these elements without reporting an error.
+    #[test]
+    fn bundled_svgs_avoid_unsupported_elements() {
+        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let mut checked = 0;
+        for entry in walkdir::WalkDir::new(ui) {
+            let path = entry.expect("readable ui directory").into_path();
+            if path.extension().is_some_and(|extension| extension == "svg") {
+                let source = std::fs::read_to_string(&path).expect("UTF-8 SVG");
+                for element in ["<text", "<image"] {
+                    assert!(
+                        !source.contains(element),
+                        "{} contains {element}",
+                        path.display()
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
+    }
+
     #[test]
     fn bundled_font_registry_contains_primary_and_cjk_fonts() {
         let fonts = fonts::bundled_fonts();

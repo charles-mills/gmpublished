@@ -1,6 +1,6 @@
 [package]
 name = "gmpublished-domain"
-description = "Preview scenes and particle simulation for gmpublished."
+description = "Model loading and 3D math for gmpublished."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,7 +16,6 @@ path = "src/lib.rs"
 [dependencies]
 bytemuck.workspace = true
 log.workspace = true
-thiserror.workspace = true
 vformats.workspace = true
 
 [lints]

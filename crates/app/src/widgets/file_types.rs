@@ -139,6 +139,10 @@ mod tests {
         assert_eq!(map.icon, SilkIcon::Map);
         assert_eq!(map.translation_key, "file-type-map");
 
+        let particles = file_type_info("particles/sparks.pcf");
+        assert_eq!(particles.icon, SilkIcon::Wand);
+        assert_eq!(particles.translation_key, "file-type-pcf");
+
         let material = file_type_info("materials/icon.vmt");
         assert_eq!(material.icon, SilkIcon::PictureLink);
         assert_eq!(material.translation_key, "file-type-vmt");

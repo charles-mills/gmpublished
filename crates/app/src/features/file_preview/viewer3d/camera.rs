@@ -1,4 +1,4 @@
-use super::super::orbit::{Orbit, ZoomFloor};
+use super::super::orbit::Orbit;
 use super::{
     Action, Arc, Event, Message, ModelPreview, ModelPrimitive, OrbitPose, Point, Rectangle,
     Uniforms, mouse, shader,
@@ -25,7 +25,7 @@ impl Default for Camera {
     fn default() -> Self {
         Self {
             content_id: None,
-            orbit: Orbit::new(ZoomFloor::SolidMesh),
+            orbit: Orbit::new(),
             drag_from: None,
         }
     }
@@ -37,7 +37,7 @@ impl Camera {
             return;
         }
         self.content_id = Some(content_id);
-        self.orbit = Orbit::from_pose(pose.unwrap_or_default(), ZoomFloor::SolidMesh);
+        self.orbit = Orbit::from_pose(pose.unwrap_or_default());
         self.drag_from = None;
     }
 

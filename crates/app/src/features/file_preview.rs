@@ -1,7 +1,6 @@
 mod effect;
 mod message;
 mod orbit;
-mod particles3d;
 mod state;
 mod update;
 mod view;

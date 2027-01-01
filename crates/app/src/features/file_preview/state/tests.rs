@@ -6,6 +6,7 @@ use crate::generation::Generation;
 use crate::media::preview_model::{InfoReason, PreviewContent};
 use crate::media::preview_model::{MaterialSlot, MeshData, ModelPreview, ModelStats, RenderScene};
 use crate::test_support::GmaFixtureBuilder;
+use gmpublished_domain::math::Vec3;
 
 fn archive() -> Arc<PreviewArchiveSource> {
     PreviewArchiveSource::from_gma(Arc::new(

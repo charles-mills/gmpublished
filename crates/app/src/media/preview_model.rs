@@ -149,55 +149,9 @@ pub enum PreviewContent {
         duration_secs: Option<f32>,
     },
     Model(Arc<ModelPreview>),
-    Particle(Arc<ParticlePreview>),
     Info {
         reason: InfoReason,
     },
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ParticlePreview {
-    pub(crate) file: gmpublished_domain::scene::pcf::PcfFile,
-    pub(crate) systems: Vec<ParticleSystemInfo>,
-    pub(crate) materials: Vec<ParticleMaterialSlot>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ParticleSystemInfo {
-    pub(crate) name: String,
-    pub(crate) coverage: Vec<gmpublished_domain::particles::CoverageEntry>,
-    pub(crate) highest_control_point: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ParticleMaterialSlot {
-    pub(crate) name: String,
-    pub(crate) texture: Option<Arc<ResolvedTexture>>,
-    pub(crate) additive: bool,
-    pub(crate) sheet: Option<Arc<vformats::vtf::SpriteSheet>>,
-}
-
-/// PCF material references are inconsistent ("effects\\spark.vmt",
-/// "particle/foo"); loader keys and renderer lookups share this form.
-pub fn normalize_particle_material(name: &str) -> String {
-    gmpublished_domain::particles::normalize_material_name(name)
-}
-
-#[cfg(test)]
-mod particle_material_tests {
-    use super::normalize_particle_material;
-
-    #[test]
-    fn normalizes_every_pcf_material_spelling() {
-        for (raw, expected) in [
-            ("effects\\Gunshipmuzzle.VMT", "effects/gunshipmuzzle"),
-            ("materials/particle/foo.vmt", "particle/foo"),
-            ("particle/particle_glow_04", "particle/particle_glow_04"),
-            (" vgui/white ", "vgui/white"),
-        ] {
-            assert_eq!(normalize_particle_material(raw), expected);
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

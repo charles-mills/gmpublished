@@ -48,16 +48,19 @@ fn request_from_archive(
 }
 
 #[test]
-fn maps_show_metadata_without_reading_the_entry() {
-    let mut map = request("materials/example.vmt", b"");
-    map.entry_path = "maps/missing.bsp".to_owned();
-    let data = load_preview_data(map, &test_tokens(), None).unwrap();
-    assert!(matches!(
-        data.content,
-        PreviewContent::Info {
-            reason: InfoReason::Binary
-        }
-    ));
+fn maps_and_particle_files_show_metadata_without_reading_the_entry() {
+    for path in ["maps/missing.bsp", "particles/missing.pcf"] {
+        let mut binary = request("materials/example.vmt", b"");
+        binary.entry_path = path.to_owned();
+        let data = load_preview_data(binary, &test_tokens(), None).unwrap();
+        assert_eq!(data.entry_path, path);
+        assert!(matches!(
+            data.content,
+            PreviewContent::Info {
+                reason: InfoReason::Binary
+            }
+        ));
+    }
 }
 
 #[test]

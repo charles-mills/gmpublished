@@ -15,7 +15,6 @@ pub enum PreviewClass {
     Font,
     Audio,
     Model,
-    Particle,
     Info,
 }
 
@@ -56,7 +55,6 @@ pub fn classify_entry_path(path: &str) -> EntryClass {
         "ttf" => PreviewClass::Font,
         "wav" | "mp3" | "ogg" => PreviewClass::Audio,
         "mdl" => PreviewClass::Model,
-        "pcf" => PreviewClass::Particle,
         _ => PreviewClass::Info,
     })
 }

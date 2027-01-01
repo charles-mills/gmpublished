@@ -6,6 +6,7 @@ members = [
 ]
 exclude = [
     "crates/vendor/iced_core",
+    "crates/vendor/iced_tiny_skia",
     "crates/vendor/iced_winit",
     "crates/vendor/vformats",
     "crates/vendor/iced_wgpu",
@@ -22,6 +23,8 @@ vformats = { path = "crates/vendor/vformats" }
 wgpu-hal = { path = "crates/vendor/wgpu_hal" }
 # Enable BC textures on supported adapters; see the vendored patch notes.
 iced_wgpu = { path = "crates/vendor/iced_wgpu" }
+# Render SVGs without text or embedded image support.
+iced_tiny_skia = { path = "crates/vendor/iced_tiny_skia" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -113,19 +116,12 @@ walkdir = "2.5.0"
 [profile.release]
 lto = "fat"
 codegen-units = 1
+# Package overrides do not inherit `strip`; one for `gmpublished` must repeat it.
 strip = "symbols"
 opt-level = "s"
 
-[profile.release.package.gmpublished]
-opt-level = 3
-
-[profile.release.package.gmpublished-domain]
-opt-level = 3
-
-[profile.release.package.wgpu-core]
-opt-level = 3
-
-[profile.release.package.wgpu-hal]
+# At "s", the software renderer's fill loops run several times slower.
+[profile.release.package.tiny-skia]
 opt-level = 3
 
 [profile.dev-bundle]

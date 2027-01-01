@@ -1,11 +1,8 @@
-use gmpublished_domain::math::Vec3;
-
 use iced::widget::pane_grid;
 
 use crate::generation::Generation;
 use crate::media::preview_model::{PreviewContent, PreviewData, PreviewLoadError, PreviewRequest};
 use crate::widgets::split_pane;
-use gmpublished_domain::particles::{ControlPointIndex, MAX_CONTROL_POINTS};
 
 const DEFAULT_VIEWER_RATIO: f32 = (704.0 - 236.0) / 704.0;
 
@@ -58,25 +55,12 @@ enum LoadState {
     Failed(PreviewLoadError),
 }
 
-/// CP0 is the effect origin, pinned at the viewport centre; the rest fan out
-/// along +X so two-point effects (beams, tracers) are visible immediately.
-const fn default_particle_control_points() -> [Vec3; MAX_CONTROL_POINTS] {
-    let mut points = [Vec3::splat(0.0); MAX_CONTROL_POINTS];
-    let mut index = 1;
-    while index < MAX_CONTROL_POINTS {
-        points[index] = Vec3::new(96.0 * index as f32, 0.0, 0.0);
-        index += 1;
-    }
-    points
-}
-
 #[derive(Debug, Default)]
 enum ContentUiState {
     #[default]
     None,
     Audio(AudioUiState),
     Model(ModelUiState),
-    Particle(ParticleUiState),
 }
 
 #[derive(Debug)]
@@ -94,16 +78,6 @@ struct ModelUiState {
     phy_debug_enabled: bool,
 }
 
-#[derive(Debug)]
-struct ParticleUiState {
-    system: usize,
-    playing: bool,
-    speed: f32,
-    restart_epoch: Generation,
-    control_points: [Vec3; MAX_CONTROL_POINTS],
-    orbit_pose: Option<OrbitPose>,
-}
-
 impl Default for AudioUiState {
     fn default() -> Self {
         Self {
@@ -114,28 +88,12 @@ impl Default for AudioUiState {
     }
 }
 
-impl Default for ParticleUiState {
-    fn default() -> Self {
-        Self {
-            system: 0,
-            playing: true,
-            speed: 1.0,
-            restart_epoch: Generation::INITIAL,
-            control_points: default_particle_control_points(),
-            orbit_pose: None,
-        }
-    }
-}
-
 impl ContentUiState {
     fn from_request(request: &PreviewRequest) -> Self {
         use crate::media::file_kind::{EntryClass, PreviewClass, classify_entry_path};
         match classify_entry_path(&request.entry_path) {
             EntryClass::ModelCompanion | EntryClass::Previewable(PreviewClass::Model) => {
                 Self::Model(ModelUiState::default())
-            }
-            EntryClass::Previewable(PreviewClass::Particle) => {
-                Self::Particle(ParticleUiState::default())
             }
             EntryClass::Previewable(PreviewClass::Audio) => Self::Audio(AudioUiState::default()),
             EntryClass::Previewable(_) => Self::None,
@@ -152,7 +110,6 @@ impl ContentUiState {
                 bodygroup_choices: vec![0; model.bodygroups.len()],
                 ..ModelUiState::default()
             }),
-            PreviewContent::Particle(_) => Self::Particle(ParticleUiState::default()),
             PreviewContent::Code { .. }
             | PreviewContent::Image { .. }
             | PreviewContent::Font { .. }
@@ -169,7 +126,6 @@ impl ContentUiState {
                 model_ui.selected_skin = 0;
                 model_ui.bodygroup_choices = vec![0; model.bodygroups.len()];
             }
-            (Self::Particle(_), PreviewContent::Particle(_)) => {}
             (state, content) => *state = Self::from_content(content),
         }
     }
@@ -325,7 +281,6 @@ impl State {
     pub(crate) const fn orbit_pose(&self) -> Option<OrbitPose> {
         match &self.content_ui {
             ContentUiState::Model(model) => model.orbit_pose,
-            ContentUiState::Particle(particle) => particle.orbit_pose,
             _ => None,
         }
     }
@@ -356,10 +311,8 @@ impl State {
         if !self.open || !pose.is_finite() {
             return;
         }
-        match &mut self.content_ui {
-            ContentUiState::Model(model) => model.orbit_pose = Some(pose),
-            ContentUiState::Particle(particle) => particle.orbit_pose = Some(pose),
-            _ => {}
+        if let ContentUiState::Model(model) = &mut self.content_ui {
+            model.orbit_pose = Some(pose);
         }
     }
 
@@ -429,82 +382,6 @@ impl State {
         match self.current().map(|data| &data.content) {
             Some(PreviewContent::Model(model)) => Some(model),
             _ => None,
-        }
-    }
-
-    pub(crate) const fn particle_system(&self) -> usize {
-        match &self.content_ui {
-            ContentUiState::Particle(particle) => particle.system,
-            _ => 0,
-        }
-    }
-
-    pub(crate) const fn particle_playing(&self) -> bool {
-        match &self.content_ui {
-            ContentUiState::Particle(particle) => particle.playing,
-            _ => false,
-        }
-    }
-
-    pub(crate) const fn particle_speed(&self) -> f32 {
-        match &self.content_ui {
-            ContentUiState::Particle(particle) => particle.speed,
-            _ => 1.0,
-        }
-    }
-
-    pub(crate) const fn particle_restart_epoch(&self) -> Generation {
-        match &self.content_ui {
-            ContentUiState::Particle(particle) => particle.restart_epoch,
-            _ => Generation::INITIAL,
-        }
-    }
-
-    pub(crate) const fn particle_control_points(&self) -> [Vec3; MAX_CONTROL_POINTS] {
-        match &self.content_ui {
-            ContentUiState::Particle(particle) => particle.control_points,
-            _ => default_particle_control_points(),
-        }
-    }
-
-    pub(super) fn select_particle_system(&mut self, index: usize) {
-        let ContentUiState::Particle(particle) = &mut self.content_ui else {
-            return;
-        };
-        if particle.system == index {
-            return;
-        }
-        particle.system = index;
-        particle.playing = true;
-        particle.restart_epoch.bump();
-    }
-
-    pub(super) fn toggle_particle_playing(&mut self) {
-        if let ContentUiState::Particle(particle) = &mut self.content_ui {
-            particle.playing = !particle.playing;
-        }
-    }
-
-    pub(super) fn request_particle_restart(&mut self) {
-        if let ContentUiState::Particle(particle) = &mut self.content_ui {
-            particle.restart_epoch.bump();
-            particle.playing = true;
-        }
-    }
-
-    pub(super) fn set_particle_speed(&mut self, speed: f32) {
-        if speed.is_finite()
-            && let ContentUiState::Particle(particle) = &mut self.content_ui
-        {
-            particle.speed = speed.clamp(0.05, 10.0);
-        }
-    }
-
-    pub(super) fn set_particle_control_point(&mut self, index: ControlPointIndex, position: Vec3) {
-        if position.is_finite()
-            && let ContentUiState::Particle(particle) = &mut self.content_ui
-        {
-            particle.control_points[index.get()] = position;
         }
     }
 
