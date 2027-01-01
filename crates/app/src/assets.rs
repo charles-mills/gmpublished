@@ -143,8 +143,6 @@ pub mod icons {
     // Lucide (ISC), restroked to 1.5 to sit with the rest of the set.
     svg_icon!(eye_off, "../ui/icons/eye-off.svg");
     svg_icon!(folder, "../ui/icons/folder.svg");
-    // Lucide Flask Conical (ISC), restroked to 1.5 to match the existing set.
-    svg_icon!(flask, "../ui/icons/flask.svg");
     svg_icon!(play, "../ui/icons/play.svg");
     svg_icon!(folder_add, "../ui/icons/folder-add.svg");
     // Lucide (ISC), restroked to 1.5 to sit with the rest of the set.
@@ -163,16 +161,11 @@ pub mod icons {
     // Lucide (ISC), restroked to 1.5 to sit with the rest of the set.
     svg_icon!(package_open, "../ui/icons/package-open.svg");
 
-    svg_icon!(mode_fly, "../ui/icons/mode-fly.svg");
-    svg_icon!(mode_walk, "../ui/icons/mode-walk.svg");
-
     svg_icon!(route_downloader, "../ui/icons/route-downloader.svg");
     svg_icon!(
         route_installed_addons,
         "../ui/icons/route-installed-addons.svg"
     );
-    // Lucide Pencil Ruler (ISC), restroked to 1.5 to match the existing set.
-    svg_icon!(route_models, "../ui/icons/route-models.svg");
     svg_icon!(route_my_workshop, "../ui/icons/route-my-workshop.svg");
     svg_icon!(route_size_analyzer, "../ui/icons/route-size-analyzer.svg");
     svg_icon!(search, "../ui/icons/search.svg");
@@ -285,6 +278,28 @@ mod tests {
     use iced::widget::image;
 
     use super::{fonts, images};
+
+    /// The vendored renderers drop these elements without reporting an error.
+    #[test]
+    fn bundled_svgs_avoid_unsupported_elements() {
+        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let mut checked = 0;
+        for entry in walkdir::WalkDir::new(ui) {
+            let path = entry.expect("readable ui directory").into_path();
+            if path.extension().is_some_and(|extension| extension == "svg") {
+                let source = std::fs::read_to_string(&path).expect("UTF-8 SVG");
+                for element in ["<text", "<image"] {
+                    assert!(
+                        !source.contains(element),
+                        "{} contains {element}",
+                        path.display()
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
+    }
 
     #[test]
     fn bundled_font_registry_contains_primary_and_cjk_fonts() {

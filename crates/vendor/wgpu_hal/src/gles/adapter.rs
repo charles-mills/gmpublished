@@ -444,11 +444,6 @@ impl super::Adapter {
             | wgt::Features::PUSH_CONSTANTS
             | wgt::Features::DEPTH32FLOAT_STENCIL8;
         features.set(
-            wgt::Features::INDEPENDENT_ANISOTROPIC_MIP_FILTER
-                | wgt::Features::NATIVE_ANISOTROPIC_POINT_FILTERING,
-            cfg!(native) && downlevel_flags.contains(wgt::DownlevelFlags::ANISOTROPIC_FILTERING),
-        );
-        features.set(
             wgt::Features::ADDRESS_MODE_CLAMP_TO_BORDER | wgt::Features::ADDRESS_MODE_CLAMP_TO_ZERO,
             extensions.contains("GL_EXT_texture_border_clamp")
                 || extensions.contains("GL_ARB_texture_border_clamp"),

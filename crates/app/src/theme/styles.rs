@@ -187,14 +187,6 @@ pub fn file_preview_banner(tokens: &Tokens) -> container::Style {
     )
 }
 
-pub fn file_preview_speed_readout(tokens: &Tokens) -> container::Style {
-    container_style(
-        tokens.colors.overlay_panel_bg.with_alpha(220),
-        tokens.colors.text,
-        border(tokens, tokens.colors.border_subtle, tokens.radii.sm),
-    )
-}
-
 pub fn sunken_card(tokens: &Tokens) -> container::Style {
     container_style(
         tokens.colors.surface_raised,

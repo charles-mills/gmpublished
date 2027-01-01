@@ -44,9 +44,7 @@ impl Engine {
                 crate::image::Pipeline::new(&device, format, backend)
             },
 
-            primitive_storage: Arc::new(RwLock::new(primitive::Storage::with_capabilities(
-                _adapter.get_downlevel_capabilities(),
-            ))),
+            primitive_storage: Arc::new(RwLock::new(primitive::Storage::default())),
 
             device,
             queue,

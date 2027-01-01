@@ -1,5 +1,4 @@
 use crate::generation::Generation;
-use crate::media::preview_model::DoorAudioEvent;
 use crate::media::preview_model::PreviewRequest;
 use std::sync::Arc;
 
@@ -7,16 +6,7 @@ use std::sync::Arc;
 #[allow(clippy::enum_variant_names)]
 pub enum Effect {
     ModalCloseRequested,
-    MouseCaptureChanged {
-        captured: bool,
-        epoch: Generation,
-    },
     LoadRequested(PreviewRequest),
-    LoadStage {
-        generation: Generation,
-        model: PreviewRequest,
-        map: PreviewRequest,
-    },
     ExtractRequested {
         entry_path: String,
     },
@@ -28,6 +18,4 @@ pub enum Effect {
     AudioPauseRequested(Generation),
     AudioStopRequested,
     AudioPositionPollRequested(Generation),
-    DoorAudioEvent(DoorAudioEvent),
-    DoorAudioStopRequested,
 }

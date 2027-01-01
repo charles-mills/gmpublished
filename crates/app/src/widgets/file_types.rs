@@ -85,12 +85,11 @@ fn icon_and_type_key(extension: &str, class: EntryClass) -> (SilkIcon, &'static 
         EntryClass::Previewable(PreviewClass::Image(
             crate::media::file_kind::ImageClass::Encoded,
         )) => return (SilkIcon::Photo, "file-type-image"),
-        EntryClass::Previewable(PreviewClass::Map) => return (SilkIcon::Map, "file-type-map"),
         _ => {}
     }
     match extension {
         "lua" => (SilkIcon::ScriptCode, "file-type-lua"),
-        "map" => (SilkIcon::Map, "file-type-map"),
+        "map" | "bsp" => (SilkIcon::Map, "file-type-map"),
         "nav" => (SilkIcon::Map, "file-type-nav"),
         "ain" => (SilkIcon::Map, "file-type-ain"),
         "fgd" => (SilkIcon::Map, "file-type-fgd"),
@@ -139,6 +138,10 @@ mod tests {
         let map = file_type_info("maps/gm_flatgrass.bsp");
         assert_eq!(map.icon, SilkIcon::Map);
         assert_eq!(map.translation_key, "file-type-map");
+
+        let particles = file_type_info("particles/sparks.pcf");
+        assert_eq!(particles.icon, SilkIcon::Wand);
+        assert_eq!(particles.translation_key, "file-type-pcf");
 
         let material = file_type_info("materials/icon.vmt");
         assert_eq!(material.icon, SilkIcon::PictureLink);

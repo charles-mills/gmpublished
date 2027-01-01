@@ -11,6 +11,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
     }
 
+    // Merging identical functions needs LLD, rustc's default linker only on this target.
+    if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && env::var("PROFILE").as_deref() == Ok("release")
+    {
+        println!("cargo:rustc-link-arg-bins=-Wl,--icf=all");
+    }
+
     if let Err(error) = copy_steam_runtime_for_local_build() {
         println!("cargo:warning=Steam runtime library was not copied: {error}");
     }

@@ -22,13 +22,6 @@ pub enum Event {
         position: Point,
     },
 
-    /// Relative physical mouse movement while the window has captured the cursor.
-    /// Unlike `CursorMoved`, this continues at the edges of the screen.
-    Motion {
-        /// Unscaled device movement, independent of the GUI cursor position.
-        delta: (f64, f64),
-    },
-
     /// A mouse button was pressed.
     ButtonPressed(Button),
 

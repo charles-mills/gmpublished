@@ -235,21 +235,6 @@ where
             }
         }
 
-        fn device_event(
-            &mut self,
-            event_loop: &winit::event_loop::ActiveEventLoop,
-            device_id: winit::event::DeviceId,
-            event: winit::event::DeviceEvent,
-        ) {
-            self.process_event(
-                event_loop,
-                Event::EventLoopAwakened(winit::event::Event::DeviceEvent {
-                    device_id,
-                    event,
-                }),
-            );
-        }
-
         fn user_event(
             &mut self,
             event_loop: &winit::event_loop::ActiveEventLoop,
@@ -759,22 +744,6 @@ async fn run_instance<P>(
                             );
                         }
                     }
-                    event::Event::DeviceEvent {
-                        event: event::DeviceEvent::MouseMotion { delta },
-                        ..
-                    } => {
-                        for (id, window) in window_manager.iter_mut() {
-                            if window.cursor_captured && window.raw.has_focus()
-                            {
-                                events.push((
-                                    id,
-                                    core::Event::Mouse(
-                                        core::mouse::Event::Motion { delta },
-                                    ),
-                                ));
-                            }
-                        }
-                    }
                     event::Event::UserEvent(action) => {
                         run_action(
                             action,
@@ -1095,31 +1064,7 @@ async fn run_instance<P>(
                             continue;
                         };
 
-                        // Keep the GUI pointer at its pre-capture position. Relative
-                        // device motion, not absolute cursor events, drives the camera.
-                        if window.cursor_captured
-                            && matches!(
-                                window_event,
-                                winit::event::WindowEvent::CursorMoved { .. }
-                                    | winit::event::WindowEvent::CursorEntered { .. }
-                                    | winit::event::WindowEvent::CursorLeft { .. }
-                            )
-                        {
-                            continue;
-                        }
-
                         match window_event {
-                            winit::event::WindowEvent::Focused(false) => {
-                                if window.cursor_captured {
-                                    if let Err(error) =
-                                        window.capture_cursor(false)
-                                    {
-                                        log::warn!(
-                                            "Failed to release cursor on focus loss: {error}"
-                                        );
-                                    }
-                                }
-                            }
                             winit::event::WindowEvent::Resized(_) => {
                                 window.raw.request_redraw();
                             }
@@ -1712,13 +1657,6 @@ fn run_action<'a, P, C>(
                 if let Some(window) = window_manager.get_mut(id) {
                     f(window);
                 }
-            }
-            window::Action::CaptureCursor(id, captured, channel) => {
-                let result = window_manager
-                    .get_mut(id)
-                    .ok_or_else(|| "Window is closed".to_owned())
-                    .and_then(|window| window.capture_cursor(captured));
-                let _ = channel.send(result);
             }
             window::Action::Screenshot(id, channel) => {
                 if let Some(window) = window_manager.get_mut(id)

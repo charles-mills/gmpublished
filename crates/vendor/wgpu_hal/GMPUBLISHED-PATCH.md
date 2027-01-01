@@ -1,7 +1,6 @@
 # Vulkan loader lifecycle
 
-Pinned upstream: wgpu-hal 27.0.4. The sampler capability changes are described in
-[`../WGPU_SAMPLER_PATCH.md`](../WGPU_SAMPLER_PATCH.md).
+Pinned upstream: wgpu-hal 27.0.4.
 
 Vulkan instance initialization, adapter discovery, instance destruction, and loader
 library unloading share a process-wide reentrant mutex. NVIDIA's ICD negotiation

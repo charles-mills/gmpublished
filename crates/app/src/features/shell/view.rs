@@ -123,7 +123,7 @@ fn rail_navigation<'a>(
         .spacing(ctx.tokens.dims.sidebar_route_spacing)
         .align_x(Alignment::Center)
         .width(Length::Fill);
-    for route in Route::navigation() {
+    for route in Route::ALL {
         routes = routes.push(rail_route_item(
             route,
             state,
@@ -836,8 +836,9 @@ fn settings_shortcut_hint() -> &'static str {
 }
 
 fn route_shortcut_hint(route: Route) -> String {
-    let index = Route::navigation()
-        .position(|candidate| candidate == route)
+    let index = Route::ALL
+        .iter()
+        .position(|candidate| *candidate == route)
         .map_or(1, |index| index + 1);
     if cfg!(target_os = "macos") {
         format!("⌘{index}")
